@@ -1,0 +1,120 @@
+import { useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
+import { api } from '../services/api'
+import { useAsync } from '../services/useAsync'
+import { useSesion } from '../services/session'
+import { puntuacionAfinidad } from '../services/scoring'
+import { fechaCorta } from '../services/format'
+import { Avatar, Drawer, EtiquetaChip, Meter, NOMBRE_ETIQUETA, Panel, ValorMark, Vacio } from '../components/ui'
+import SegBar from '../components/charts/SegBar'
+import type { Etiqueta, Partido, Persona } from '../types'
+
+const ORDEN: Etiqueta[] = ['propio', 'afin', 'indeciso', 'contrario', 'sin_etiqueta']
+
+export default function People() {
+  const { can, viz } = useSesion()
+  const { data: personas, recargar } = useAsync(() => api.listarPersonas(), [])
+  const [q, setQ] = useState('')
+  const [fe, setFe] = useState<Etiqueta | 'todas'>('todas')
+  const [sel, setSel] = useState<Persona | null>(null)
+
+  const filas = useMemo(() => (personas ?? [])
+    .filter(p => (fe === 'todas' || p.etiqueta === fe) && (p.nombre.toLowerCase().includes(q.toLowerCase()) || String(p.seccion).includes(q)))
+    .map(p => ({ p, score: puntuacionAfinidad(api.eventosDePersona(p).map(e => e.valor)) }))
+    .sort((a, b) => b.score - a.score), [personas, q, fe])
+
+  if (!personas) return <p className="muted">Cargando…</p>
+  const partes = ORDEN.map(e => ({ id: e, nombre: NOMBRE_ETIQUETA[e], valor: personas.filter(p => p.etiqueta === e).length, color: viz.etiqueta[e] }))
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Personas</h1>
+          <p>Registros de ejemplo. La afinidad se calcula con reglas: pesa más asistir a un evento de valor alto que a uno donde se entregan apoyos.</p>
+        </div>
+      </div>
+
+      <Panel title="Cómo están etiquetadas" sub={`${personas.length} personas registradas.`}>
+        <SegBar partes={partes} unidad="personas" />
+      </Panel>
+
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="filters">
+          <label className="field" style={{ minWidth: 240 }}>Buscar
+            <span className="search"><Search size={16} /><input placeholder="Nombre o sección" value={q} onChange={e => setQ(e.target.value)} /></span>
+          </label>
+          <label className="field">Etiqueta
+            <select value={fe} onChange={e => setFe(e.target.value as Etiqueta | 'todas')}>
+              <option value="todas">Todas</option>{ORDEN.map(k => <option key={k} value={k}>{NOMBRE_ETIQUETA[k]}</option>)}
+            </select>
+          </label>
+        </div>
+        {filas.length === 0 ? <Vacio titulo="Sin resultados">Prueba con otro nombre o quita el filtro de etiqueta.</Vacio> : (
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>Persona</th><th>Sección</th><th>Etiqueta</th><th>Eventos</th><th style={{ width: 190 }}>Afinidad</th></tr></thead>
+            <tbody>
+              {filas.slice(0, 40).map(({ p, score }) => (
+                <tr key={p.id} className="click" tabIndex={0} onClick={() => setSel(p)} onKeyDown={e => e.key === 'Enter' && setSel(p)}>
+                  <td><div className="who"><Avatar nombre={p.nombre} /><div><strong style={{ fontWeight: 600 }}>{p.nombre}</strong><br /><small>{p.municipio}</small></div></div></td>
+                  <td className="num">{p.seccion}</td>
+                  <td><EtiquetaChip e={p.etiqueta} partido={p.partidoAfin} /></td>
+                  <td className="num">{p.asistencias.length}</td>
+                  <td><div style={{ display: 'grid', gridTemplateColumns: '1fr 34px', gap: 10, alignItems: 'center' }}><Meter pct={score} label={`Afinidad de ${p.nombre}`} /><span className="num" style={{ fontWeight: 650 }}>{score}</span></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+        {filas.length > 40 && <p className="sub" style={{ marginTop: 10 }}>Mostrando 40 de {filas.length}. Afina la búsqueda para ver el resto.</p>}
+      </div>
+      {sel && <Detalle p={sel} puedeEtiquetar={can('etiquetar')} onClose={() => setSel(null)} onGuardado={() => { setSel(null); recargar() }} />}
+    </>
+  )
+}
+
+function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puedeEtiquetar: boolean; onClose: () => void; onGuardado: () => void }) {
+  const [et, setEt] = useState<Etiqueta>(p.etiqueta)
+  const [partido, setPartido] = useState<Partido | ''>(p.partidoAfin ?? '')
+  const eventos = api.eventosDePersona(p)
+  const score = puntuacionAfinidad(eventos.map(e => e.valor))
+  const guardar = async () => {
+    await api.etiquetarPersona(p.id, { etiqueta: et, partidoAfin: partido || undefined })
+    onGuardado()
+  }
+  return (
+    <Drawer title={p.nombre} onClose={onClose}>
+      <p className="sub">{p.municipio} · sección {p.seccion}</p>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, margin: '18px 0 6px' }}>
+        <span className="display num" style={{ fontSize: '3.2rem', fontWeight: 700, lineHeight: 1 }}>{score}</span>
+        <span className="sub">de 100 en afinidad, según {eventos.length === 1 ? '1 evento' : `${eventos.length} eventos`}</span>
+      </div>
+      <Meter pct={score} label="Afinidad" />
+
+      <h3 style={{ margin: '26px 0 6px' }}>Eventos a los que asistió</h3>
+      {eventos.length === 0 ? <Vacio titulo="Aún no ha asistido a ningún evento" /> : eventos.map(e => (
+        <div key={e.id} className="reg" style={{ justifyContent: 'space-between' }}>
+          <div><strong style={{ fontWeight: 600 }}>{e.nombre}</strong><br /><small>{fechaCorta(e.fecha)}</small></div>
+          <ValorMark valor={e.valor} corto />
+        </div>
+      ))}
+
+      <h3 style={{ margin: '26px 0 10px' }}>Etiqueta manual</h3>
+      <div className="form-grid">
+        <label className="field">Etiqueta
+          <select disabled={!puedeEtiquetar} value={et} onChange={e => setEt(e.target.value as Etiqueta)}>{ORDEN.map(k => <option key={k} value={k}>{NOMBRE_ETIQUETA[k]}</option>)}</select>
+        </label>
+        <label className="field">Partido
+          <select disabled={!puedeEtiquetar} value={partido} onChange={e => setPartido(e.target.value as Partido | '')}>
+            <option value="">Ninguno</option><option value="A">Partido A</option><option value="B">Partido B</option><option value="C">Partido C</option>
+          </select>
+        </label>
+      </div>
+      <div className="msg warn" style={{ margin: '14px 0' }}>La preferencia política es un dato sensible: regístrala solo con base legal y consentimiento.</div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={onClose}>Cerrar</button>
+        {puedeEtiquetar && <button className="btn primary" onClick={guardar}>Guardar etiqueta</button>}
+      </div>
+    </Drawer>
+  )
+}
