@@ -3,7 +3,6 @@ import { Search } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
-import { puntuacionAfinidad } from '../services/scoring'
 import { fechaCorta } from '../services/format'
 import { Avatar, Drawer, EtiquetaChip, Meter, NOMBRE_ETIQUETA, Panel, ValorMark, Vacio } from '../components/ui'
 import SegBar from '../components/charts/SegBar'
@@ -20,7 +19,7 @@ export default function People() {
 
   const filas = useMemo(() => (personas ?? [])
     .filter(p => (fe === 'todas' || p.etiqueta === fe) && (p.nombre.toLowerCase().includes(q.toLowerCase()) || String(p.seccion).includes(q)))
-    .map(p => ({ p, score: puntuacionAfinidad(api.eventosDePersona(p).map(e => e.valor)) }))
+    .map(p => ({ p, score: p.afinidad ?? 0 }))
     .sort((a, b) => b.score - a.score), [personas, q, fe])
 
   if (!personas) return <p className="muted">Cargando…</p>
@@ -31,7 +30,7 @@ export default function People() {
       <div className="page-head">
         <div>
           <h1>Personas</h1>
-          <p>Registros de ejemplo. La afinidad se calcula con reglas: pesa más asistir a un evento de valor alto que a uno donde se entregan apoyos.</p>
+          <p>La afinidad se calcula con reglas: pesa más asistir a un evento de valor alto que a uno donde se entregan apoyos.</p>
         </div>
       </div>
 
@@ -59,7 +58,7 @@ export default function People() {
                   <td><div className="who"><Avatar nombre={p.nombre} /><div><strong style={{ fontWeight: 600 }}>{p.nombre}</strong><br /><small>{p.municipio}</small></div></div></td>
                   <td className="num">{p.seccion}</td>
                   <td><EtiquetaChip e={p.etiqueta} partido={p.partidoAfin} /></td>
-                  <td className="num">{p.asistencias.length}</td>
+                  <td className="num">{p.eventosAsistidos ?? p.asistencias.length}</td>
                   <td><div style={{ display: 'grid', gridTemplateColumns: '1fr 34px', gap: 10, alignItems: 'center' }}><Meter pct={score} label={`Afinidad de ${p.nombre}`} /><span className="num" style={{ fontWeight: 650 }}>{score}</span></div></td>
                 </tr>
               ))}
@@ -74,17 +73,26 @@ export default function People() {
 }
 
 function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puedeEtiquetar: boolean; onClose: () => void; onGuardado: () => void }) {
+  const { data: detalle } = useAsync(() => api.obtenerPersona(p.id), [p.id])
   const [et, setEt] = useState<Etiqueta>(p.etiqueta)
   const [partido, setPartido] = useState<Partido | ''>(p.partidoAfin ?? '')
-  const eventos = api.eventosDePersona(p)
-  const score = puntuacionAfinidad(eventos.map(e => e.valor))
+  const [baseLegal, setBaseLegal] = useState('Consentimiento expreso recabado en evento')
+  const [error, setError] = useState('')
+  const eventos = detalle?.eventosDetalle ?? []
+  const score = detalle?.afinidad ?? p.afinidad ?? 0
+
   const guardar = async () => {
-    await api.etiquetarPersona(p.id, { etiqueta: et, partidoAfin: partido || undefined })
-    onGuardado()
+    setError('')
+    try {
+      await api.etiquetarPersona(p.id, { etiqueta: et, partidoAfin: partido || undefined, baseLegal })
+      onGuardado()
+    } catch (e) {
+      setError((e as Error).message)
+    }
   }
   return (
     <Drawer title={p.nombre} onClose={onClose}>
-      <p className="sub">{p.municipio} · sección {p.seccion}</p>
+      <p className="sub">{p.municipio} · sección {p.seccion}{p.claveUlt4 ? ` · ••••${p.claveUlt4}` : ''}</p>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, margin: '18px 0 6px' }}>
         <span className="display num" style={{ fontSize: '3.2rem', fontWeight: 700, lineHeight: 1 }}>{score}</span>
         <span className="sub">de 100 en afinidad, según {eventos.length === 1 ? '1 evento' : `${eventos.length} eventos`}</span>
@@ -92,7 +100,7 @@ function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puede
       <Meter pct={score} label="Afinidad" />
 
       <h3 style={{ margin: '26px 0 6px' }}>Eventos a los que asistió</h3>
-      {eventos.length === 0 ? <Vacio titulo="Aún no ha asistido a ningún evento" /> : eventos.map(e => (
+      {!detalle ? <p className="muted">Cargando historial…</p> : eventos.length === 0 ? <Vacio titulo="Aún no ha asistido a ningún evento" /> : eventos.map(e => (
         <div key={e.id} className="reg" style={{ justifyContent: 'space-between' }}>
           <div><strong style={{ fontWeight: 600 }}>{e.nombre}</strong><br /><small>{fechaCorta(e.fecha)}</small></div>
           <ValorMark valor={e.valor} corto />
@@ -109,8 +117,12 @@ function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puede
             <option value="">Ninguno</option><option value="A">Partido A</option><option value="B">Partido B</option><option value="C">Partido C</option>
           </select>
         </label>
+        <label className="field full">Base legal
+          <input disabled={!puedeEtiquetar} value={baseLegal} onChange={e => setBaseLegal(e.target.value)} />
+        </label>
       </div>
       <div className="msg warn" style={{ margin: '14px 0' }}>La preferencia política es un dato sensible: regístrala solo con base legal y consentimiento.</div>
+      {error && <div className="msg bad" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
         <button className="btn" onClick={onClose}>Cerrar</button>
         {puedeEtiquetar && <button className="btn primary" onClick={guardar}>Guardar etiqueta</button>}

@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

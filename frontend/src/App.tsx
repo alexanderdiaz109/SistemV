@@ -8,6 +8,7 @@ import Capture from './pages/Capture'
 import MapPage from './pages/MapPage'
 import People from './pages/People'
 import Users from './pages/Users'
+import Login from './pages/Login'
 
 function Protegida({ perm, children }: { perm: Permiso; children: ReactNode }) {
   const { can } = useSesion()
@@ -15,6 +16,15 @@ function Protegida({ perm, children }: { perm: Permiso; children: ReactNode }) {
 }
 
 export default function App() {
+  const { autenticado, cargando } = useSesion()
+
+  if (cargando) {
+    return <p className="muted" style={{ padding: 32, textAlign: 'center' }}>Verificando sesión…</p>
+  }
+  if (!autenticado) {
+    return <Login />
+  }
+
   return (
     <Routes>
       <Route element={<Layout />}>

@@ -58,7 +58,7 @@ export default function Capture() {
     if (!enLinea || cola.current.length === 0) return
     const lote = cola.current.splice(0)
     setPendientes(0)
-    Promise.allSettled(lote.map(x => api.registrarAsistente(x))).then(() => recargar())
+    api.sincronizarAsistentes(lote).then(() => recargar()).catch(() => undefined)
   }, [enLinea, recargar])
 
   useEffect(() => () => { if (frente) URL.revokeObjectURL(frente); if (reverso) URL.revokeObjectURL(reverso) }, [frente, reverso])
@@ -81,7 +81,8 @@ export default function Capture() {
   // DEMO: la lectura real (OCR) se conectará al backend. Aquí solo se rellenan datos de ejemplo.
   const leerDemo = () => {
     const n = Math.floor(Math.random() * 90000) + 10000
-    setB(p => ({ ...p, nombre: 'PERSONA DE EJEMPLO', claveElector: `PRZJEM90010131H${String(n).slice(0, 3)}`, curp: `PEJP900101HYNRRS0${n % 10}`, seccion: 1000 + (n % 900), vigencia: new Date().getFullYear() + 4 }))
+    const seccionesDemo = [101, 102, 103, 104, 105, 201, 301, 401, 501, 601, 701]
+    setB(p => ({ ...p, nombre: 'PERSONA DE EJEMPLO', claveElector: `PRZJEM90010131H${String(n).slice(0, 3)}`, curp: `PEJP900101HYNRRS0${n % 10}`, seccion: seccionesDemo[n % seccionesDemo.length], vigencia: new Date().getFullYear() + 4 }))
     setPaso(2)
   }
 
@@ -100,7 +101,17 @@ export default function Capture() {
   const guardar = async () => {
     setMsg(null)
     if (!valida()) return
-    const payload: Borrador = { ...b, nombre: b.nombre.trim().toUpperCase(), claveElector: normaliza(b.claveElector), curp: normaliza(b.curp), registradoPor: usuario }
+    const payload: Borrador = {
+      ...b,
+      nombre: b.nombre.trim().toUpperCase(),
+      claveElector: normaliza(b.claveElector),
+      curp: normaliza(b.curp),
+      registradoPor: usuario,
+      opId: crypto.randomUUID(),
+      metodoCaptura: frente || reverso ? 'escaneo' : 'manual',
+      metodoConsentimiento: 'aviso_en_app',
+      capturadoEn: new Date().toISOString(),
+    }
     try {
       if (!enLinea) {
         cola.current.push(payload); setPendientes(cola.current.length)

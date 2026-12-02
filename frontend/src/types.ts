@@ -4,6 +4,8 @@ export type EventValue = 'alto' | 'medio' | 'bajo'
 export type EventStatus = 'programado' | 'hoy' | 'finalizado'
 export type Etiqueta = 'propio' | 'afin' | 'indeciso' | 'contrario' | 'sin_etiqueta'
 export type Partido = 'A' | 'B' | 'C'
+export type MetodoCaptura = 'escaneo' | 'manual'
+export type MetodoConsentimiento = 'aviso_en_app' | 'firma' | 'verbal_registrado'
 
 export interface VotEvent {
   id: string
@@ -15,6 +17,7 @@ export interface VotEvent {
   valor: EventValue
   tipo: string
   capacidad: number
+  asistentes?: number
   workspace: Workspace
 }
 
@@ -29,16 +32,31 @@ export interface Asistente {
   consentimiento: boolean
   registradoPor: string
   registradoEn: string // ISO
+  opId?: string
+  metodoCaptura?: MetodoCaptura
+  metodoConsentimiento?: MetodoConsentimiento
+  capturadoEn?: string
+}
+
+export interface PersonaEvento {
+  id: string
+  nombre: string
+  fecha: string
+  valor: EventValue
 }
 
 export interface Persona {
   id: string
   nombre: string
+  claveUlt4?: string
   municipio: string
   seccion: number
   etiqueta: Etiqueta
   partidoAfin?: Partido
   asistencias: string[] // ids de evento
+  eventosAsistidos?: number
+  afinidad?: number
+  eventosDetalle?: PersonaEvento[]
 }
 
 export interface Seccion {
@@ -59,6 +77,7 @@ export interface Alerta {
   nivel: 'info' | 'atencion'
   workspace: Workspace
   creadaEn: string
+  atendidaEn?: string | null
 }
 
 export interface Usuario {
@@ -67,5 +86,5 @@ export interface Usuario {
   correo: string
   rol: Role
   activo: boolean
-  ultimoAcceso: string
+  ultimoAcceso: string | null
 }
