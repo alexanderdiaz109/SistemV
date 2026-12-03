@@ -11,9 +11,11 @@ export default function Scatter({ puntos, theme, xTitulo, yTitulo, zona }: { pun
   const [act, setAct] = useState<string | null>(null)
   const H = 300, m = { t: 10, r: 14, b: 44, l: 50 }
   const iw = Math.max(60, w - m.l - m.r), ih = H - m.t - m.b
-  const xt = niceTicks(Math.max(...puntos.map(p => p.x), 10), 3), yt = niceTicks(Math.max(...puntos.map(p => p.y), 10), 4)
+  const xt = niceTicks(Math.max(...puntos.map(p => p.x), zona.x, 10), 3), yt = niceTicks(Math.max(...puntos.map(p => p.y), zona.y, 10), 4)
   const xmax = xt[xt.length - 1], ymax = yt[yt.length - 1]
   const X = (v: number) => m.l + (v / xmax) * iw, Y = (v: number) => m.t + ih - (v / ymax) * ih
+  const zx1 = Math.max(m.l, X(0)), zx2 = Math.min(m.l + iw, X(zona.x))
+  const zy1 = Math.max(m.t, Y(zona.y)), zy2 = Math.min(m.t + ih, Y(0))
   const a = puntos.find(p => p.id === act)
   const partidos: Partido[] = ['A', 'B', 'C']
 
@@ -29,8 +31,8 @@ export default function Scatter({ puntos, theme, xTitulo, yTitulo, zona }: { pun
     <div className="chart" ref={ref}>
       <div className="legend" style={{ marginBottom: 8 }}>{partidos.map(p => <span key={p}><i style={{ background: theme.partido[p] }} />Partido {p}</span>)}</div>
       <svg width={w} height={H} role="img" aria-label={`${yTitulo} contra ${xTitulo}, un punto por sección. La vista Tabla lista las secciones a reforzar.`}>
-        <rect x={X(0)} y={Y(zona.y)} width={X(zona.x) - X(0)} height={Y(0) - Y(zona.y)} fill={theme.ink} opacity={0.05} />
-        <text x={X(0) + 8} y={Y(zona.y) + 16} fontSize={11.5} fontWeight={600} fill={theme.ink2}>{zona.etiqueta}</text>
+        <rect x={zx1} y={zy1} width={Math.max(0, zx2 - zx1)} height={Math.max(0, zy2 - zy1)} fill={theme.ink} opacity={0.05} />
+        <text x={zx1 + 8} y={zy1 + 16} fontSize={11.5} fontWeight={600} fill={theme.ink2}>{zona.etiqueta}</text>
         {yt.map(t => (
           <g key={t}>
             <line x1={m.l} x2={m.l + iw} y1={Y(t)} y2={Y(t)} stroke={t === 0 ? theme.axis : theme.grid} />
