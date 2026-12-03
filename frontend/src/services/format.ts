@@ -2,6 +2,9 @@ const nf = new Intl.NumberFormat('es-MX')
 export const num = (n: number) => nf.format(n)
 export const pct = (n: number) => `${Math.round(n)}%`
 
+/** Evita exponer conteos exactos menores a 5 para no identificar personas en secciones pequeñas. */
+export const conteoPrivado = (n: number) => (n > 0 && n < 5 ? '< 5' : num(n))
+
 /** Interpreta YYYY-MM-DD como fecha local (sin desfase de zona horaria). */
 export function parseISO(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number)

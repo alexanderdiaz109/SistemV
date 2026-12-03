@@ -130,6 +130,28 @@ async def actualizar_usuario(
         raise map_pg_error(exc) from exc
 
 
+@router.get("/dispositivos", response_model=list[DispositivoOut])
+async def listar_dispositivos(
+    user: SessionUser = Depends(require_permiso("usuarios")),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> list[DispositivoOut]:
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute(
+                """
+                SELECT d.id, d.usuario_id, u.nombre AS usuario_nombre,
+                       d.nombre, d.registrado_en, d.ultimo_uso, d.revocado_en
+                FROM app.dispositivos d
+                JOIN app.usuarios u ON u.id = d.usuario_id
+                ORDER BY d.registrado_en DESC
+                """
+            )
+            rows = await cur.fetchall()
+            return [DispositivoOut(**r) for r in rows]
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
+
+
 @router.post("/dispositivos", response_model=DispositivoOut, status_code=status.HTTP_201_CREATED)
 async def registrar_dispositivo(
     body: DispositivoCreate,
@@ -148,7 +170,9 @@ async def registrar_dispositivo(
                 (body.usuario_id, body.nombre.strip(), huella_hash),
             )
             row = await cur.fetchone()
-            return DispositivoOut(**row)
+            await cur.execute("SELECT nombre FROM app.usuarios WHERE id = %s", (body.usuario_id,))
+            u = await cur.fetchone()
+            return DispositivoOut(**row, usuario_nombre=u["nombre"] if u else None)
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 

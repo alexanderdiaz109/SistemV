@@ -1,22 +1,25 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Lock, Plus, ScanLine } from 'lucide-react'
+import { Ban, Lock, Pencil, Plus, RotateCcw, ScanLine } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
 import { estadoEvento, hoyISO, puedeCapturar } from '../services/scoring'
 import { fechaCorta, fechaLarga, num } from '../services/format'
 import { EstadoChip, Meter, Modal, Seg, ValorMark, Vacio } from '../components/ui'
-import type { EventValue, VotEvent } from '../types'
+import type { EventValue, Seccion, VotEvent } from '../types'
 
 type Tab = 'hoy' | 'proximos' | 'anteriores' | 'todos'
 
 export default function Events() {
   const { workspace, can } = useSesion()
   const { data: eventos, recargar } = useAsync(() => api.listarEventos(workspace), [workspace])
-  const { data: conteo } = useAsync(() => api.contarAsistentes(workspace), [workspace])
+  const { data: secciones } = useAsync(
+    () => (can('mapa') ? api.listarSecciones() : Promise.resolve([] as Seccion[])),
+    [workspace],
+  )
   const [tab, setTab] = useState<Tab | null>(null)
-  const [abierto, setAbierto] = useState(false)
+  const [modalEvento, setModalEvento] = useState<VotEvent | 'nuevo' | null>(null)
 
   if (!eventos) return <p className="muted">Cargando…</p>
 
@@ -30,6 +33,11 @@ export default function Events() {
 
   const dias = [...new Set(lista.map(e => e.fecha))]
 
+  const toggleCancelar = async (e: VotEvent) => {
+    await api.actualizarEvento(e.id, { cancelar: !e.canceladoEn }, workspace)
+    recargar()
+  }
+
   return (
     <>
       <div className="page-head">
@@ -37,7 +45,11 @@ export default function Events() {
           <h1>Eventos</h1>
           <p>La captura solo se abre el día del evento. Los futuros se programan y los pasados quedan para consulta.</p>
         </div>
-        {can('eventos:crear') && <button className="btn primary" onClick={() => setAbierto(true)}><Plus size={17} />Nuevo evento</button>}
+        {can('eventos:crear') && (
+          <button className="btn primary" onClick={() => setModalEvento('nuevo')}>
+            <Plus size={17} />Nuevo evento
+          </button>
+        )}
       </div>
 
       <div style={{ marginBottom: 14, overflowX: 'auto' }}>
@@ -57,17 +69,23 @@ export default function Events() {
         <section key={d}>
           <h2 className="agenda-day">{d === hoyISO() ? <>Hoy<span className="muted" style={{ fontWeight: 500 }}> · {fechaLarga(d)}</span></> : fechaLarga(d)}</h2>
           {lista.filter(e => e.fecha === d).map(e => {
-            const ok = puedeCapturar(e)
-            const n = conteo?.[e.id] ?? 0
+            const cancelado = Boolean(e.canceladoEn)
+            const ok = !cancelado && puedeCapturar(e)
+            const n = e.asistentes ?? 0
             const e_ = est(e)
             return (
-              <article key={e.id} className={`ev ${ok ? 'is-hoy' : ''}`}>
+              <article key={e.id} className={`ev ${ok ? 'is-hoy' : ''}`} style={cancelado ? { opacity: 0.65 } : undefined}>
                 <span className="hora">{e.hora}</span>
                 <div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span className="tit">{e.nombre}</span>{e_ === 'hoy' && <EstadoChip estado="hoy" />}
+                    <span className="tit">{e.nombre}</span>
+                    {e_ === 'hoy' && !cancelado && <EstadoChip estado="hoy" />}
+                    {cancelado && <span className="chip off">Cancelado</span>}
                   </div>
-                  <div className="meta">{e.tipo} · {e.lugar}, {e.municipio}</div>
+                  <div className="meta">
+                    {e.tipo} · {e.lugar}, {e.municipio}
+                    {e.seccion ? ` · Sección ${e.seccion}` : ''}
+                  </div>
                 </div>
                 <div>
                   <ValorMark valor={e.valor} corto />
@@ -75,10 +93,26 @@ export default function Events() {
                     ? <div className="cap-l">Aforo previsto: {num(e.capacidad)}</div>
                     : <><div style={{ marginTop: 7 }}><Meter pct={(n / e.capacidad) * 100} label={`Aforo de ${e.nombre}`} /></div><div className="cap-l">{num(n)} de {num(e.capacidad)} asistentes</div></>}
                 </div>
-                <div className="acc">
+                <div className="acc" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {can('eventos:crear') && e_ !== 'finalizado' && (
+                    <>
+                      <button type="button" className="btn sm ghost" onClick={() => setModalEvento(e)} title="Editar evento" aria-label={`Editar ${e.nombre}`}>
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        onClick={() => void toggleCancelar(e)}
+                        title={cancelado ? 'Reactivar evento' : 'Cancelar evento'}
+                        aria-label={cancelado ? `Reactivar ${e.nombre}` : `Cancelar ${e.nombre}`}
+                      >
+                        {cancelado ? <RotateCcw size={14} /> : <Ban size={14} />}
+                      </button>
+                    </>
+                  )}
                   {ok
                     ? <Link className="btn primary" to={`/eventos/${e.id}/captura`}><ScanLine size={17} />Abrir captura</Link>
-                    : <span className="btn sm ghost" aria-disabled="true" title="La captura solo se abre el día del evento"><Lock size={14} />{e_ === 'programado' ? `Se abre el ${fechaCorta(e.fecha)}` : 'Captura cerrada'}</span>}
+                    : <span className="btn sm ghost" aria-disabled="true" title={cancelado ? 'Evento cancelado' : 'La captura solo se abre el día del evento'}><Lock size={14} />{cancelado ? 'Cancelado' : e_ === 'programado' ? `Se abre el ${fechaCorta(e.fecha)}` : 'Captura cerrada'}</span>}
                 </div>
               </article>
             )
@@ -86,7 +120,14 @@ export default function Events() {
         </section>
       ))}
 
-      {abierto && <NuevoEvento onClose={() => setAbierto(false)} onCreado={() => { setAbierto(false); recargar() }} />}
+      {modalEvento && (
+        <EventoModal
+          inicial={modalEvento === 'nuevo' ? null : modalEvento}
+          secciones={secciones ?? []}
+          onClose={() => setModalEvento(null)}
+          onGuardado={() => { setModalEvento(null); recargar() }}
+        />
+      )}
     </>
   )
 }
@@ -97,24 +138,84 @@ const AYUDA_VALOR: Record<EventValue, string> = {
   bajo: 'Entrega de apoyos o regalos: la asistencia no indica intención de voto.',
 }
 
-function NuevoEvento({ onClose, onCreado }: { onClose: () => void; onCreado: () => void }) {
+function EventoModal({
+  inicial,
+  secciones,
+  onClose,
+  onGuardado,
+}: {
+  inicial: VotEvent | null
+  secciones: Seccion[]
+  onClose: () => void
+  onGuardado: () => void
+}) {
   const { workspace } = useSesion()
-  const [f, setF] = useState({ nombre: '', fecha: hoyISO(), hora: '18:00', lugar: '', municipio: 'Mérida', valor: 'medio' as EventValue, tipo: '', capacidad: 200 })
+  const esEdicion = inicial !== null
+  const [f, setF] = useState({
+    nombre: inicial?.nombre ?? '',
+    fecha: inicial?.fecha ?? hoyISO(),
+    hora: inicial?.hora ?? '18:00',
+    lugar: inicial?.lugar ?? '',
+    municipio: inicial?.municipio ?? 'Mérida',
+    seccion: inicial?.seccion ? String(inicial.seccion) : '',
+    valor: (inicial?.valor ?? 'medio') as EventValue,
+    tipo: inicial?.tipo ?? '',
+    capacidad: inicial?.capacidad ?? 200,
+  })
   const [error, setError] = useState('')
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF(p => ({ ...p, [k]: v }))
+
+  const seleccionarSeccion = (secVal: string) => {
+    const found = secciones.find(s => String(s.id) === secVal)
+    setF(p => ({
+      ...p,
+      seccion: secVal,
+      municipio: found ? found.municipio : p.municipio,
+    }))
+  }
 
   const enviar = async (ev: FormEvent) => {
     ev.preventDefault()
     setError('')
     if (!f.nombre.trim() || !f.lugar.trim()) return setError('Escribe el nombre y el lugar del evento.')
+    const seccionNum = f.seccion.trim() ? Number(f.seccion) : null
     try {
-      await api.crearEvento({ ...f, nombre: f.nombre.trim(), lugar: f.lugar.trim(), workspace })
-      onCreado()
+      if (esEdicion && inicial) {
+        await api.actualizarEvento(
+          inicial.id,
+          {
+            nombre: f.nombre.trim(),
+            fecha: f.fecha !== inicial.fecha ? f.fecha : undefined,
+            hora: f.hora,
+            lugar: f.lugar.trim(),
+            municipio: f.municipio.trim(),
+            seccion: seccionNum,
+            valor: f.valor,
+            tipo: f.tipo.trim(),
+            capacidad: f.capacidad,
+          },
+          workspace,
+        )
+      } else {
+        await api.crearEvento({
+          nombre: f.nombre.trim(),
+          fecha: f.fecha,
+          hora: f.hora,
+          lugar: f.lugar.trim(),
+          municipio: f.municipio.trim(),
+          seccion: seccionNum,
+          valor: f.valor,
+          tipo: f.tipo.trim(),
+          capacidad: f.capacidad,
+          workspace,
+        })
+      }
+      onGuardado()
     } catch (e) { setError((e as Error).message) }
   }
 
   return (
-    <Modal title="Nuevo evento" onClose={onClose}>
+    <Modal title={esEdicion ? 'Editar evento' : 'Nuevo evento'} onClose={onClose}>
       <form onSubmit={enviar} style={{ display: 'grid', gap: 14 }}>
         <div className="form-grid">
           <label className="field full">Nombre<input value={f.nombre} onChange={e => set('nombre', e.target.value)} autoFocus required /></label>
@@ -122,8 +223,18 @@ function NuevoEvento({ onClose, onCreado }: { onClose: () => void; onCreado: () 
           <label className="field">Hora<input type="time" value={f.hora} onChange={e => set('hora', e.target.value)} required /></label>
           <label className="field">Lugar<input value={f.lugar} onChange={e => set('lugar', e.target.value)} required /></label>
           <label className="field">Municipio<input value={f.municipio} onChange={e => set('municipio', e.target.value)} required /></label>
+          <label className="field">Sección electoral (opcional)
+            {secciones.length > 0 ? (
+              <select value={f.seccion} onChange={e => seleccionarSeccion(e.target.value)}>
+                <option value="">Sin asignar</option>
+                {secciones.map(s => <option key={s.id} value={String(s.id)}>Sección {s.id} · {s.municipio}</option>)}
+              </select>
+            ) : (
+              <input inputMode="numeric" placeholder="Ej. 101" value={f.seccion} onChange={e => set('seccion', e.target.value.replace(/\D/g, ''))} />
+            )}
+          </label>
           <label className="field">Tipo de evento<input value={f.tipo} placeholder="Mitin, foro, entrega de apoyos…" onChange={e => set('tipo', e.target.value)} /></label>
-          <label className="field">Aforo previsto<input type="number" min={1} value={f.capacidad} onChange={e => set('capacidad', Number(e.target.value))} /></label>
+          <label className="field full">Aforo previsto<input type="number" min={1} value={f.capacidad} onChange={e => set('capacidad', Number(e.target.value))} /></label>
         </div>
         <div className="field">Valor del evento
           <Seg<EventValue> label="Valor del evento" value={f.valor} onChange={v => set('valor', v)} options={[{ value: 'alto', label: 'Alto' }, { value: 'medio', label: 'Medio' }, { value: 'bajo', label: 'Bajo' }]} />
@@ -132,7 +243,7 @@ function NuevoEvento({ onClose, onCreado }: { onClose: () => void; onCreado: () 
         {error && <div className="msg bad" role="alert">{error}</div>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
-          <button className="btn primary">Guardar evento</button>
+          <button className="btn primary">{esEdicion ? 'Guardar cambios' : 'Guardar evento'}</button>
         </div>
       </form>
     </Modal>

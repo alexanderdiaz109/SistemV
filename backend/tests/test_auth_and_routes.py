@@ -26,13 +26,29 @@ class _FakeCursor:
             if self._state.get("raise_exc") is not None:
                 raise self._state["raise_exc"]
             self._next_row = {"asistencia_id": self._state["asistencia_id"]}
+        elif s.startswith("SELECT id, municipio_id FROM geo.secciones"):
+            self._next_row = {"id": 10, "municipio_id": 1}
+        elif s.startswith("SELECT id FROM geo.municipios"):
+            self._next_row = {"id": 1}
+        elif s.startswith("INSERT INTO ops.eventos"):
+            self._next_row = {"id": self._state["evento_id"]}
+        elif s.startswith("UPDATE ops.eventos"):
+            self._next_row = {"id": self._state["evento_id"]}
         elif s.startswith("SELECT e.id, e.nombre"):
             self._next_rows = self._state.get("eventos", [])
             self._next_row = self._state.get("evento")
-        elif s.startswith("SELECT id, nombre FROM geo.municipios"):
-            self._next_row = {"id": 1, "nombre": "Mérida"}
-        elif s.startswith("INSERT INTO ops.eventos"):
-            self._next_row = self._state.get("evento_creado")
+        elif s.startswith("SELECT d.id, d.usuario_id"):
+            self._next_rows = self._state.get("dispositivos", [])
+        elif s.startswith("INSERT INTO app.dispositivos"):
+            self._next_row = self._state.get("dispositivo_creado")
+        elif s.startswith("SELECT nombre FROM app.usuarios"):
+            self._next_row = {"nombre": "Capturista 01"}
+        elif s.startswith("UPDATE app.dispositivos"):
+            self._next_row = {"id": params[0]}
+        elif s.startswith("UPDATE ops.alertas"):
+            self._next_row = self._state.get("alerta_atendida")
+        elif s.startswith("SELECT r.numero"):
+            self._next_rows = self._state.get("geojson_rows", [])
         else:
             self._next_row = None
             self._next_rows = []
@@ -121,9 +137,9 @@ def test_capturista_rbac_and_encrypted_asistencia() -> None:
     headers = {"Authorization": f"Bearer {tok}"}
 
     with TestClient(app) as client:
-        # Capturista bloqueado en rutas administrativas/directorio
         assert client.get("/api/v1/personas", headers=headers).status_code == 403
         assert client.get("/api/v1/usuarios", headers=headers).status_code == 403
+        assert client.get("/api/v1/dispositivos", headers=headers).status_code == 403
         assert client.get("/api/v1/panel/resumen", headers=headers).status_code == 403
         assert client.post(
             "/api/v1/eventos",
@@ -138,7 +154,6 @@ def test_capturista_rbac_and_encrypted_asistencia() -> None:
             },
         ).status_code == 403
 
-        # Capturista sí puede registrar asistencia; clave y CURP viajan cifradas
         anio_vigente = datetime.now(timezone.utc).year + 2
         evento_id = uuid4()
         op_id = uuid4()
@@ -162,7 +177,6 @@ def test_capturista_rbac_and_encrypted_asistencia() -> None:
         reg_calls = [c for c in state["calls"] if c[0].startswith("SELECT ops.registrar_asistencia")]
         assert len(reg_calls) == 1
         params = reg_calls[0][1]
-        # params[2] es clave_cifrada (bytes), params[3] es clave_hash (bytes), params[4] es ult4
         assert isinstance(params[2], bytes)
         assert b"CNPCHA85010131H310" not in params[2]
         assert isinstance(params[3], bytes) and len(params[3]) == 32
@@ -185,7 +199,6 @@ def test_sync_batch_handles_partial_failures() -> None:
             self._state["calls"].append((sql.strip(), params))
             s = sql.strip()
             if s.startswith("SELECT ops.registrar_asistencia"):
-                # params[14] es p_op_id
                 if params[14] == op_fail:
                     raise _FakePgError("23505", "duplicate key")
                 self._next_row = {"asistencia_id": self._state["asistencia_id"]}
@@ -247,10 +260,15 @@ def test_sync_batch_handles_partial_failures() -> None:
         assert res[1]["ok"] is False and res[1]["codigo_error"] == "duplicado"
 
 
-def test_admin_crear_y_obtener_evento() -> None:
+def test_admin_eventos_dispositivos_arco_alertas_y_geojson() -> None:
     user_id = str(uuid4())
     org_id = str(uuid4())
     ev_id = uuid4()
+    disp_id = uuid4()
+    alerta_id = uuid4()
+    persona_id = uuid4()
+    now = datetime.now(timezone.utc)
+
     ev_row = {
         "id": ev_id,
         "nombre": "Mitin Mérida",
@@ -259,17 +277,51 @@ def test_admin_crear_y_obtener_evento() -> None:
         "hora": "18:00:00",
         "lugar": "Parque",
         "municipio_id": 1,
-        "seccion_id": None,
+        "municipio": "Mérida",
+        "seccion_id": 10,
+        "seccion": 101,
         "valor": "alto",
         "aforo": 300,
+        "asistentes": 12,
         "cancelado_en": None,
+    }
+    disp_row = {
+        "id": disp_id,
+        "usuario_id": user_id,
+        "usuario_nombre": "Capturista 01",
+        "nombre": "Moto G Cap 01",
+        "registrado_en": now,
+        "ultimo_uso": None,
+        "revocado_en": None,
     }
     state = {
         "calls": [],
         "workspaces": [],
-        "asistencia_id": uuid4(),
-        "evento_creado": ev_row,
-        "evento": {**ev_row, "municipio": "Mérida", "asistentes": 12},
+        "evento_id": ev_id,
+        "evento": ev_row,
+        "dispositivos": [disp_row],
+        "dispositivo_creado": {k: v for k, v in disp_row.items() if k != "usuario_nombre"},
+        "alerta_atendida": {
+            "id": alerta_id,
+            "evento_id": ev_id,
+            "persona_id": persona_id,
+            "tipo": "persona_etiquetada_presente",
+            "nivel": "atencion",
+            "mensaje": "Alerta atendida",
+            "creada_en": now,
+            "atendida_en": now,
+        },
+        "geojson_rows": [
+            {
+                "numero": 101,
+                "municipio": "Mérida",
+                "asistentes": 3,
+                "visitada": True,
+                "historico": "A",
+                "margen": 4.5,
+                "geometry": {"type": "Polygon", "coordinates": [[[-89.62, 20.97], [-89.61, 20.97], [-89.61, 20.98], [-89.62, 20.97]]]},
+            }
+        ],
     }
     app, settings = _make_app(state)
     tok = create_access_token(
@@ -282,6 +334,7 @@ def test_admin_crear_y_obtener_evento() -> None:
         settings=settings,
     )
     headers = {"Authorization": f"Bearer {tok}"}
+
     with TestClient(app) as client:
         r_post = client.post(
             "/api/v1/eventos",
@@ -292,16 +345,39 @@ def test_admin_crear_y_obtener_evento() -> None:
                 "fecha": "2027-02-01",
                 "hora": "18:00:00",
                 "lugar": "Parque",
-                "municipio": "Mérida",
+                "seccion": 101,
                 "valor": "alto",
                 "aforo": 300,
             },
         )
         assert r_post.status_code == 201
-        assert r_post.json()["municipio"] == "Mérida"
+        assert r_post.json()["seccion"] == 101
+
+        r_patch = client.patch(f"/api/v1/eventos/{ev_id}", headers=headers, json={"aforo": 450, "cancelar": True})
+        assert r_patch.status_code == 200
 
         r_get = client.get(f"/api/v1/eventos/{ev_id}", headers=headers)
         assert r_get.status_code == 200
         assert r_get.json()["asistentes"] == 12
 
+        assert client.get("/api/v1/dispositivos", headers=headers).status_code == 200
+        r_disp = client.post(
+            "/api/v1/dispositivos",
+            headers=headers,
+            json={"usuario_id": user_id, "nombre": "Moto G Cap 01", "identificador_instalacion": "device-uuid-001"},
+        )
+        assert r_disp.status_code == 201
+        assert r_disp.json()["usuario_nombre"] == "Capturista 01"
+        assert client.delete(f"/api/v1/dispositivos/{disp_id}", headers=headers).status_code == 204
 
+        r_arco = client.request("DELETE", f"/api/v1/personas/{persona_id}", headers=headers, json={"motivo": "Solicitud titular"})
+        assert r_arco.status_code == 204
+
+        r_alerta = client.post(f"/api/v1/alertas/{alerta_id}/atender", headers=headers)
+        assert r_alerta.status_code == 200
+        assert r_alerta.json()["atendida_en"] is not None
+
+        r_geo = client.get("/api/v1/mapa/geojson?capa=asistentes", headers=headers)
+        assert r_geo.status_code == 200
+        assert r_geo.json()["type"] == "FeatureCollection"
+        assert r_geo.json()["features"][0]["geometry"]["type"] == "Polygon"

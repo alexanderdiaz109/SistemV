@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Info, ScanLine } from 'lucide-react'
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, Info, ScanLine } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
 import { estadoEvento, hoyISO, NOMBRE_VALOR } from '../services/scoring'
-import { fechaCorta, fechaLarga, num, pct, pl } from '../services/format'
+import { conteoPrivado, fechaCorta, fechaLarga, num, pct, pl } from '../services/format'
 import { Meter, ValorMark, Vacio } from '../components/ui'
 import ChartPanel from '../components/charts/ChartPanel'
 import AreaLine from '../components/charts/AreaLine'
@@ -29,25 +29,26 @@ export default function Dashboard() {
   const { data: eventos } = useAsync(() => api.listarEventos(workspace), [workspace])
   const { data: conteo } = useAsync(() => api.contarAsistentes(workspace), [workspace])
   const { data: secciones } = useAsync(() => api.listarSecciones(), [])
-  const { data: alertas } = useAsync(() => api.listarAlertas(workspace), [workspace])
+  const { data: alertas, recargar: recargarAlertas } = useAsync(() => api.listarAlertas(workspace), [workspace])
   const { data: serie } = useAsync(() => api.serieDiaria(workspace), [workspace])
 
   if (!eventos || !secciones || !conteo || !serie || !alertas) return <p className="muted">Cargando…</p>
 
-  const hoyEv = eventos.filter(e => estadoEvento(e) === 'hoy').sort((a, b) => a.hora.localeCompare(b.hora))
+  const activos = eventos.filter(e => !e.canceladoEn)
+  const hoyEv = activos.filter(e => estadoEvento(e) === 'hoy').sort((a, b) => a.hora.localeCompare(b.hora))
   const asistentesHoy = suma(hoyEv.map(e => conteo[e.id] ?? 0))
   const dias = serie.map(s => s.total)
   const sem = suma(dias.slice(-7)), semPrev = suma(dias.slice(-14, -7))
 
   const visitadas = secciones.filter(s => s.visitada).length
-  const cobertura = (visitadas / secciones.length) * 100
+  const cobertura = secciones.length ? (visitadas / secciones.length) * 100 : 0
   const hoy = hoyISO()
   const en7 = new Date(); en7.setDate(en7.getDate() + 7)
-  const proximos = eventos.filter(e => e.fecha > hoy && e.fecha <= hoyISO(en7)).sort((a, b) => a.fecha.localeCompare(b.fecha))
+  const proximos = activos.filter(e => e.fecha > hoy && e.fecha <= hoyISO(en7)).sort((a, b) => a.fecha.localeCompare(b.fecha))
 
   const porValor = (['alto', 'medio', 'bajo'] as EventValue[]).map(v => ({
     id: v, nombre: `Valor ${NOMBRE_VALOR[v].toLowerCase()}`, color: viz.valor[v],
-    valor: suma(eventos.filter(e => e.valor === v).map(e => conteo[e.id] ?? 0)),
+    valor: suma(activos.filter(e => e.valor === v).map(e => conteo[e.id] ?? 0)),
   }))
   const totalReg = suma(porValor.map(p => p.valor))
   const shareAlto = totalReg ? Math.round((porValor[0].valor / totalReg) * 100) : 0
@@ -61,6 +62,12 @@ export default function Dashboard() {
 
   const ZONA = { x: 10, y: 30 }
   const enZona = secciones.filter(s => s.margen < ZONA.x && s.asistentes < ZONA.y)
+  const alertasPendientes = alertas.filter(a => !a.atendidaEn)
+
+  const atender = async (id: string) => {
+    await api.atenderAlerta(id)
+    recargarAlertas()
+  }
 
   const puntosSerie = serie.map(s => ({ etiqueta: fechaCorta(s.fecha), largo: fechaLarga(s.fecha), y: s.total }))
 
@@ -100,10 +107,13 @@ export default function Dashboard() {
           </div>
           <aside className="hero-side">
             <h3 style={{ marginBottom: 10 }}>Para atender</h3>
-            {alertas.length === 0 ? <p className="sub">Sin alertas por ahora.</p> : alertas.map(a => (
-              <div className={`alert-item ${a.nivel}`} key={a.id}>
+            {alertasPendientes.length === 0 ? <p className="sub">Sin alertas pendientes por ahora.</p> : alertasPendientes.map(a => (
+              <div className={`alert-item ${a.nivel}`} key={a.id} style={{ gridTemplateColumns: '22px 1fr auto', alignItems: 'start' }}>
                 {a.nivel === 'atencion' ? <AlertTriangle size={18} /> : <Info size={18} />}
                 <span>{a.mensaje}</span>
+                <button type="button" className="btn sm ghost" onClick={() => void atender(a.id)} title="Marcar alerta como atendida" aria-label="Atender alerta">
+                  <Check size={15} />
+                </button>
               </div>
             ))}
           </aside>
@@ -146,7 +156,7 @@ export default function Dashboard() {
             {(['alto', 'medio', 'bajo'] as EventValue[]).map((v, i) => (
               <div className="vl-row" key={v}>
                 <ValorMark valor={v} />
-                <span className="sub num">{pl(eventos.filter(e => e.valor === v).length, 'evento')}</span>
+                <span className="sub num">{pl(activos.filter(e => e.valor === v).length, 'evento')}</span>
                 <b className="num">{num(porValor[i].valor)}</b>
               </div>
             ))}
@@ -165,12 +175,12 @@ export default function Dashboard() {
         <ChartPanel
           title="Dónde reforzar"
           sub={`${enZona.length} secciones tuvieron resultados cerrados y menos de ${ZONA.y} asistentes registrados.`}
-          tabla={{ cols: ['Sección', 'Municipio', 'Margen (pts)', 'Asistentes'], filas: enZona.sort((a, b) => a.margen - b.margen).map(s => [s.id, s.municipio, s.margen, s.asistentes]) }}
+          tabla={{ cols: ['Sección', 'Municipio', 'Margen (pts)', 'Asistentes'], filas: enZona.sort((a, b) => a.margen - b.margen).map(s => [s.id, s.municipio, s.margen, conteoPrivado(s.asistentes)]) }}
         >
           <Scatter
             theme={viz} xTitulo="Margen del resultado anterior (puntos)" yTitulo="Asistentes registrados"
             zona={{ ...ZONA, etiqueta: 'Reforzar' }}
-            puntos={secciones.map(s => ({ id: String(s.id), x: s.margen, y: s.asistentes, partido: s.historico, titulo: `Sección ${s.id} · ${s.municipio}`, detalle: `Margen ${s.margen} pts · ${s.asistentes} asistentes` }))}
+            puntos={secciones.map(s => ({ id: String(s.id), x: s.margen, y: s.asistentes, partido: s.historico, titulo: `Sección ${s.id} · ${s.municipio}`, detalle: `Margen ${s.margen} pts · ${conteoPrivado(s.asistentes)} asistentes` }))}
           />
         </ChartPanel>
       </div>

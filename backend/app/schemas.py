@@ -61,6 +61,7 @@ class EventoOut(BaseModel):
     municipio_id: int | None = None
     municipio: str | None = None
     seccion_id: int | None = None
+    seccion: int | None = None
     valor: ValorEvento
     aforo: int
     asistentes: int = 0
@@ -76,6 +77,7 @@ class EventoCreate(BaseModel):
     municipio_id: int | None = None
     municipio: str | None = Field(default=None, max_length=120)
     seccion_id: int | None = None
+    seccion: int | None = Field(default=None, ge=1, le=9999)
     valor: ValorEvento
     aforo: int = Field(..., gt=0, le=500000)
 
@@ -87,7 +89,9 @@ class EventoUpdate(BaseModel):
     hora: time | None = None
     lugar: str | None = Field(default=None, min_length=2, max_length=200)
     municipio_id: int | None = None
+    municipio: str | None = Field(default=None, max_length=120)
     seccion_id: int | None = None
+    seccion: int | None = Field(default=None, ge=1, le=9999)
     valor: ValorEvento | None = None
     aforo: int | None = Field(default=None, gt=0, le=500000)
     cancelar: bool | None = None
@@ -260,6 +264,7 @@ class DispositivoCreate(BaseModel):
 class DispositivoOut(BaseModel):
     id: UUID
     usuario_id: UUID
+    usuario_nombre: str | None = None
     nombre: str | None = None
     registrado_en: datetime
     ultimo_uso: datetime | None = None

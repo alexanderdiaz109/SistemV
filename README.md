@@ -64,7 +64,7 @@ Además se agregaron:
 - **Personas y etiquetas:** `GET /personas`, `GET /personas/{id}`, `PUT /personas/{id}/etiqueta`, `DELETE /personas/{id}` (cancelación/anonimización ARCO).
 - **Mapa y secciones:** `GET /secciones`, `GET /secciones/{numero}`, `GET /mapa/geojson`.
 - **Panel y alertas:** `GET /panel/resumen`, `GET /panel/serie?dias=14`, `GET /alertas`, `POST /alertas/{id}/atender`.
-- **Usuarios y dispositivos:** `GET /usuarios`, `POST /usuarios`, `PATCH /usuarios/{id}`, `POST /dispositivos`, `DELETE /dispositivos/{id}`.
+- **Usuarios y dispositivos:** `GET /usuarios`, `POST /usuarios`, `PATCH /usuarios/{id}`, `GET /dispositivos`, `POST /dispositivos`, `DELETE /dispositivos/{id}`.
 
 ---
 
@@ -284,15 +284,11 @@ npm run build
 1. **Pruebas punta a punta contra PostgreSQL real:** correr `docker compose up --build -d` y verificar en vivo login, creación de eventos, captura en eventos de hoy, rechazo de duplicados (`409`), alerta automática al registrar persona `contraria`, y aislamiento real entre `vot_campana` y `vot_gobierno`.
 2. **Carga de cartografía y resultados históricos reales de Yucatán:** reemplazar las 13 secciones de muestra de [`db/seed_dev.sql`](db/seed_dev.sql) por los 106 municipios, distritos federales/locales y todas las secciones del INE (`geo.*`), más los resultados reales del IEPAC/INE (`electoral.*` + `REFRESH MATERIALIZED VIEW electoral.mv_ganador_seccion`).
 
-### Prioridad media (experiencia en campo y funcionalidades ya soportadas por el backend)
+### Prioridad media (experiencia en campo)
 3. **PWA y cola offline persistente en IndexedDB cifrado:** hoy [`Capture.tsx`](frontend/src/pages/Capture.tsx) guarda la cola sin conexión en memoria (`useRef`); si se recarga o cierra la app sin internet se pierde. Falta Service Worker + IndexedDB cifrado con llave de sesión y limpieza automática al sincronizar.
 4. **OCR real de credencial INE:** el botón *"Leer datos (demo)"* en [`Capture.tsx`](frontend/src/pages/Capture.tsx) rellena datos sintéticos; falta integrar lectura OCR/QR (idealmente en el dispositivo para que la imagen no salga del teléfono).
-5. **Conectar en UI endpoints que ya existen en el backend:**
-   - Editar y cancelar eventos (`PATCH /api/v1/eventos/{id}`) y selector de `sección` al crear evento en [`Events.tsx`](frontend/src/pages/Events.tsx) (hoy no envía `seccion_id`).
-   - Botón para marcar alertas como atendidas en [`Dashboard.tsx`](frontend/src/pages/Dashboard.tsx) (`api.atenderAlerta` ya existe en [`api.ts`](frontend/src/services/api.ts)).
-   - Cancelación/anonimización ARCO (`DELETE /api/v1/personas/{id}`) en [`People.tsx`](frontend/src/pages/People.tsx).
-   - Alta y revocación de teléfonos autorizados (`POST /dispositivos`, `DELETE /dispositivos/{id}`) en [`Users.tsx`](frontend/src/pages/Users.tsx).
-   - Dibujar polígonos reales en [`MapPage.tsx`](frontend/src/pages/MapPage.tsx) usando `GET /api/v1/mapa/geojson` (hoy dibuja círculos en los centroides) y ocultar conteos `< 5` por privacidad en secciones pequeñas.
+
+*(Ya implementados en UI y backend: edición/cancelación de eventos + selector de sección en [`Events.tsx`](frontend/src/pages/Events.tsx), botón atender alertas en [`Dashboard.tsx`](frontend/src/pages/Dashboard.tsx), cancelación ARCO en [`People.tsx`](frontend/src/pages/People.tsx), alta/revocación de dispositivos en [`Users.tsx`](frontend/src/pages/Users.tsx), polígonos GeoJSON y ocultación de conteos `< 5` en [`MapPage.tsx`](frontend/src/pages/MapPage.tsx).)*
 
 ### Prioridad producción, legal y fases posteriores
 6. **Seguridad de producción:**
@@ -312,11 +308,10 @@ npm run build
 
 ## 7. Qué sigue (orden recomendado de trabajo)
 
-1. **Levantar Docker y probar punta a punta** (`docker compose up --build -d` + `npm run dev` en `frontend/`), validando login, creación de evento para hoy, captura y etiquetado.
-2. **Conseguir e importar el GeoJSON/Shapefile del INE de Yucatán y resultados IEPAC/INE** a `geo.*` y `electoral.*` (y activar polígonos en [`MapPage.tsx`](frontend/src/pages/MapPage.tsx)).
-3. **Completar los flujos faltantes en UI** (editar/cancelar eventos, asignar sección al evento, atender alertas, cancelar persona ARCO, registrar dispositivos).
-4. **Implementar PWA + IndexedDB cifrado + OCR de INE** para trabajo real en campo sin señal.
-5. **Endurecimiento previo a producción** (Alembic, KMS, MFA, pruebas de integración con Postgres, revisión legal del aviso de privacidad y despliegue con HTTPS).
+1. **Levantar Docker y probar punta a punta** (`docker compose up --build -d` + `npm run dev` en `frontend/`), validando login, creación/edición de eventos, captura, alertas, ARCO y dispositivos.
+2. **Conseguir e importar el GeoJSON/Shapefile del INE de Yucatán y resultados IEPAC/INE** a `geo.*` y `electoral.*`.
+3. **Implementar PWA + IndexedDB cifrado + OCR de INE** para trabajo real en campo sin señal.
+4. **Endurecimiento previo a producción** (Alembic, KMS, MFA, pruebas de integración con Postgres, revisión legal del aviso de privacidad y despliegue con HTTPS).
 
 ---
 

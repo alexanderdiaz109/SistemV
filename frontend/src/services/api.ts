@@ -1,5 +1,19 @@
 // Capa de acceso a datos conectada a la API REST (/api/v1) de FastAPI.
-import type { Alerta, Asistente, Etiqueta, EventValue, Partido, Persona, Role, Seccion, Usuario, VotEvent, Workspace } from '../types'
+import type {
+  Alerta,
+  Asistente,
+  Dispositivo,
+  Etiqueta,
+  EventValue,
+  MapaGeoJSON,
+  Partido,
+  Persona,
+  Role,
+  Seccion,
+  Usuario,
+  VotEvent,
+  Workspace,
+} from '../types'
 import { apiFetch, loadTokens } from './http'
 
 interface ApiEvento {
@@ -10,9 +24,11 @@ interface ApiEvento {
   hora: string
   lugar: string
   municipio: string | null
+  seccion: number | null
   valor: EventValue
   aforo: number
   asistentes: number
+  cancelado_en: string | null
 }
 
 interface ApiAsistenciaLista {
@@ -66,6 +82,16 @@ interface ApiUsuario {
   ultimo_acceso: string | null
 }
 
+interface ApiDispositivo {
+  id: string
+  usuario_id: string
+  usuario_nombre: string | null
+  nombre: string | null
+  registrado_en: string
+  ultimo_uso: string | null
+  revocado_en: string | null
+}
+
 const mapEvento = (e: ApiEvento, ws: Workspace): VotEvent => ({
   id: e.id,
   nombre: e.nombre,
@@ -74,9 +100,11 @@ const mapEvento = (e: ApiEvento, ws: Workspace): VotEvent => ({
   hora: e.hora.slice(0, 5),
   lugar: e.lugar,
   municipio: e.municipio ?? 'Sin municipio',
+  seccion: e.seccion,
   valor: e.valor,
   capacidad: e.aforo,
   asistentes: e.asistentes,
+  canceladoEn: e.cancelado_en,
   workspace: ws,
 })
 
@@ -92,6 +120,16 @@ const mapPersona = (p: ApiPersona): Persona => ({
   eventosAsistidos: p.eventos_asistidos,
   afinidad: p.afinidad,
   eventosDetalle: p.eventos,
+})
+
+const mapDispositivo = (d: ApiDispositivo): Dispositivo => ({
+  id: d.id,
+  usuarioId: d.usuario_id,
+  usuarioNombre: d.usuario_nombre,
+  nombre: d.nombre,
+  registradoEn: d.registrado_en,
+  ultimoUso: d.ultimo_uso,
+  revocadoEn: d.revocado_en,
 })
 
 const payloadRegistro = (a: Omit<Asistente, 'id' | 'registradoEn'>) => ({
@@ -133,11 +171,39 @@ export const api = {
         hora: data.hora.length === 5 ? `${data.hora}:00` : data.hora,
         lugar: data.lugar,
         municipio: data.municipio || null,
+        seccion: data.seccion ?? null,
         valor: data.valor,
         aforo: data.capacidad,
       }),
     })
     return mapEvento(e, data.workspace)
+  },
+
+  async actualizarEvento(
+    id: string,
+    data: Partial<Pick<VotEvent, 'nombre' | 'tipo' | 'fecha' | 'hora' | 'lugar' | 'municipio' | 'seccion' | 'valor' | 'capacidad'>> & {
+      cancelar?: boolean
+    },
+    ws?: Workspace,
+  ): Promise<VotEvent> {
+    const espacio = ws ?? loadTokens()?.workspace ?? 'campana'
+    const body: Record<string, unknown> = {}
+    if (data.nombre !== undefined) body.nombre = data.nombre
+    if (data.tipo !== undefined) body.tipo = data.tipo || null
+    if (data.fecha !== undefined) body.fecha = data.fecha
+    if (data.hora !== undefined) body.hora = data.hora.length === 5 ? `${data.hora}:00` : data.hora
+    if (data.lugar !== undefined) body.lugar = data.lugar
+    if (data.municipio !== undefined) body.municipio = data.municipio || null
+    if (data.seccion !== undefined) body.seccion = data.seccion
+    if (data.valor !== undefined) body.valor = data.valor
+    if (data.capacidad !== undefined) body.aforo = data.capacidad
+    if (data.cancelar !== undefined) body.cancelar = data.cancelar
+
+    const e = await apiFetch<ApiEvento>(`/eventos/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+    return mapEvento(e, espacio)
   },
 
   async listarAsistentes(eventoId: string): Promise<Asistente[]> {
@@ -212,6 +278,13 @@ export const api = {
     })
   },
 
+  async cancelarPersona(id: string, motivo: string): Promise<void> {
+    await apiFetch<void>(`/personas/${id}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ motivo }),
+    })
+  },
+
   async listarSecciones(): Promise<Seccion[]> {
     const rows = await apiFetch<ApiSeccion[]>('/secciones')
     return rows.map(s => ({
@@ -224,6 +297,10 @@ export const api = {
       margen: s.margen ?? 0,
       visitada: s.visitada,
     }))
+  },
+
+  async obtenerMapaGeojson(capa: 'asistentes' | 'margen' | 'cobertura'): Promise<MapaGeoJSON> {
+    return apiFetch<MapaGeoJSON>(`/mapa/geojson?capa=${capa}`)
   },
 
   async listarAlertas(ws: Workspace): Promise<Alerta[]> {
@@ -273,5 +350,26 @@ export const api = {
       body: JSON.stringify(data),
     })
     return { id: u.id, nombre: u.nombre, correo: u.correo, rol: u.rol, activo: u.activo, ultimoAcceso: u.ultimo_acceso }
+  },
+
+  async listarDispositivos(): Promise<Dispositivo[]> {
+    const rows = await apiFetch<ApiDispositivo[]>('/dispositivos')
+    return rows.map(mapDispositivo)
+  },
+
+  async registrarDispositivo(data: { usuarioId: string; nombre: string; identificadorInstalacion: string }): Promise<Dispositivo> {
+    const row = await apiFetch<ApiDispositivo>('/dispositivos', {
+      method: 'POST',
+      body: JSON.stringify({
+        usuario_id: data.usuarioId,
+        nombre: data.nombre,
+        identificador_instalacion: data.identificadorInstalacion,
+      }),
+    })
+    return mapDispositivo(row)
+  },
+
+  async revocarDispositivo(id: string): Promise<void> {
+    await apiFetch<void>(`/dispositivos/${id}`, { method: 'DELETE' })
   },
 }

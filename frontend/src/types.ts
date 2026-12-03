@@ -14,10 +14,12 @@ export interface VotEvent {
   hora: string
   lugar: string
   municipio: string
+  seccion?: number | null
   valor: EventValue
   tipo: string
   capacidad: number
   asistentes?: number
+  canceladoEn?: string | null
   workspace: Workspace
 }
 
@@ -70,6 +72,28 @@ export interface Seccion {
   visitada: boolean
 }
 
+export interface MapaFeature {
+  type: 'Feature'
+  geometry: {
+    type: string
+    coordinates: unknown
+  }
+  properties: {
+    numero: number
+    municipio: string
+    asistentes: number
+    visitada: boolean
+    historico: Partido | null
+    margen: number | null
+    capa: string
+  }
+}
+
+export interface MapaGeoJSON {
+  type: 'FeatureCollection'
+  features: MapaFeature[]
+}
+
 export interface Alerta {
   id: string
   eventoId: string
@@ -87,4 +111,14 @@ export interface Usuario {
   rol: Role
   activo: boolean
   ultimoAcceso: string | null
+}
+
+export interface Dispositivo {
+  id: string
+  usuarioId: string
+  usuarioNombre: string | null
+  nombre: string | null
+  registradoEn: string
+  ultimoUso: string | null
+  revocadoEn: string | null
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { Search, Trash2 } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
@@ -67,17 +67,39 @@ export default function People() {
         )}
         {filas.length > 40 && <p className="sub" style={{ marginTop: 10 }}>Mostrando 40 de {filas.length}. Afina la búsqueda para ver el resto.</p>}
       </div>
-      {sel && <Detalle p={sel} puedeEtiquetar={can('etiquetar')} onClose={() => setSel(null)} onGuardado={() => { setSel(null); recargar() }} />}
+      {sel && (
+        <Detalle
+          p={sel}
+          puedeEtiquetar={can('etiquetar')}
+          puedeCancelar={can('usuarios')}
+          onClose={() => setSel(null)}
+          onGuardado={() => { setSel(null); recargar() }}
+        />
+      )}
     </>
   )
 }
 
-function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puedeEtiquetar: boolean; onClose: () => void; onGuardado: () => void }) {
+function Detalle({
+  p,
+  puedeEtiquetar,
+  puedeCancelar,
+  onClose,
+  onGuardado,
+}: {
+  p: Persona
+  puedeEtiquetar: boolean
+  puedeCancelar: boolean
+  onClose: () => void
+  onGuardado: () => void
+}) {
   const { data: detalle } = useAsync(() => api.obtenerPersona(p.id), [p.id])
   const [et, setEt] = useState<Etiqueta>(p.etiqueta)
   const [partido, setPartido] = useState<Partido | ''>(p.partidoAfin ?? '')
   const [baseLegal, setBaseLegal] = useState('Consentimiento expreso recabado en evento')
   const [error, setError] = useState('')
+  const [confirmArco, setConfirmArco] = useState(false)
+  const [motivoArco, setMotivoArco] = useState('')
   const eventos = detalle?.eventosDetalle ?? []
   const score = detalle?.afinidad ?? p.afinidad ?? 0
 
@@ -90,6 +112,21 @@ function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puede
       setError((e as Error).message)
     }
   }
+
+  const ejecutarCancelacion = async () => {
+    setError('')
+    if (motivoArco.trim().length < 3) {
+      setError('Escribe el motivo de la cancelación ARCO (mínimo 3 caracteres).')
+      return
+    }
+    try {
+      await api.cancelarPersona(p.id, motivoArco.trim())
+      onGuardado()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   return (
     <Drawer title={p.nombre} onClose={onClose}>
       <p className="sub">{p.municipio} · sección {p.seccion}{p.claveUlt4 ? ` · ••••${p.claveUlt4}` : ''}</p>
@@ -127,6 +164,36 @@ function Detalle({ p, puedeEtiquetar, onClose, onGuardado }: { p: Persona; puede
         <button className="btn" onClick={onClose}>Cerrar</button>
         {puedeEtiquetar && <button className="btn primary" onClick={guardar}>Guardar etiqueta</button>}
       </div>
+
+      {puedeCancelar && (
+        <div style={{ marginTop: 28, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+          <h3 style={{ marginBottom: 6 }}>Derechos ARCO (cancelación)</h3>
+          <p className="sub" style={{ marginBottom: 10 }}>
+            Anonimiza permanentemente los datos personales y revoca consentimientos manteniendo los conteos agregados.
+          </p>
+          {!confirmArco ? (
+            <button type="button" className="btn sm" style={{ color: 'var(--down)', borderColor: 'var(--down)' }} onClick={() => setConfirmArco(true)}>
+              <Trash2 size={15} />Cancelar datos personales
+            </button>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <label className="field">Motivo de cancelación
+                <input
+                  value={motivoArco}
+                  onChange={e => setMotivoArco(e.target.value)}
+                  placeholder="Ej. Solicitud expresa del titular"
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn sm" onClick={() => { setConfirmArco(false); setMotivoArco('') }}>Descartar</button>
+                <button type="button" className="btn sm" style={{ background: 'var(--down)', borderColor: 'var(--down)', color: '#fff' }} onClick={() => void ejecutarCancelacion()}>
+                  Confirmar anonimización
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </Drawer>
   )
 }

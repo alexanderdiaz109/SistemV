@@ -22,6 +22,63 @@ from ..schemas import (
 
 router = APIRouter(prefix="/eventos", tags=["eventos"])
 
+_EVENTO_SELECT = """
+    SELECT e.id, e.nombre, e.tipo, e.fecha, e.hora, e.lugar,
+           e.municipio_id, m.nombre AS municipio, e.seccion_id,
+           s.numero AS seccion, e.valor::text AS valor, e.aforo,
+           coalesce(v.asistentes, 0)::int AS asistentes,
+           e.cancelado_en
+    FROM ops.eventos e
+    LEFT JOIN geo.municipios m ON m.id = e.municipio_id
+    LEFT JOIN geo.secciones s ON s.id = e.seccion_id
+    LEFT JOIN ops.v_aforo_evento v ON v.evento_id = e.id
+"""
+
+
+async def _resolver_ubicacion(
+    cur: psycopg.AsyncCursor,
+    *,
+    municipio_id: int | None,
+    municipio: str | None,
+    seccion_id: int | None,
+    seccion: int | None,
+) -> tuple[int | None, int | None]:
+    """Resuelve seccion_id y municipio_id a partir de número de sección o nombre de municipio."""
+    resolved_sec = seccion_id
+    resolved_muni = municipio_id
+
+    if resolved_sec is None and seccion is not None:
+        await cur.execute(
+            "SELECT id, municipio_id FROM geo.secciones WHERE numero = %s LIMIT 1",
+            (seccion,),
+        )
+        sec_row = await cur.fetchone()
+        if sec_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"codigo": "seccion_invalida", "mensaje": f"La sección {seccion} no existe en el catálogo."},
+            )
+        resolved_sec = sec_row["id"]
+        if resolved_muni is None:
+            resolved_muni = sec_row["municipio_id"]
+
+    if resolved_muni is None and municipio:
+        await cur.execute(
+            "SELECT id FROM geo.municipios WHERE nombre ILIKE %s LIMIT 1",
+            (municipio.strip(),),
+        )
+        muni_row = await cur.fetchone()
+        if muni_row is not None:
+            resolved_muni = muni_row["id"]
+
+    return resolved_muni, resolved_sec
+
+
+async def _fetch_evento_out(cur: psycopg.AsyncCursor, evento_id: UUID) -> EventoOut | None:
+    await cur.execute(f"{_EVENTO_SELECT} WHERE e.id = %s", (evento_id,))
+    row = await cur.fetchone()
+    return EventoOut(**row) if row is not None else None
+
 
 async def registrar_asistencia_en_cursor(
     cur: psycopg.AsyncCursor,
@@ -92,18 +149,7 @@ async def listar_eventos(
         clauses.append("e.valor = %s::ops.valor_evento")
         params.append(valor)
 
-    sql = f"""
-        SELECT e.id, e.nombre, e.tipo, e.fecha, e.hora, e.lugar,
-               e.municipio_id, m.nombre AS municipio, e.seccion_id,
-               e.valor::text AS valor, e.aforo,
-               coalesce(v.asistentes, 0)::int AS asistentes,
-               e.cancelado_en
-        FROM ops.eventos e
-        LEFT JOIN geo.municipios m ON m.id = e.municipio_id
-        LEFT JOIN ops.v_aforo_evento v ON v.evento_id = e.id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY e.fecha DESC, e.hora ASC
-    """
+    sql = f"{_EVENTO_SELECT} WHERE {' AND '.join(clauses)} ORDER BY e.fecha DESC, e.hora ASC"
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
             await cur.execute(sql, params)
@@ -121,27 +167,13 @@ async def obtener_evento(
 ) -> EventoOut:
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
-            await cur.execute(
-                """
-                SELECT e.id, e.nombre, e.tipo, e.fecha, e.hora, e.lugar,
-                       e.municipio_id, m.nombre AS municipio, e.seccion_id,
-                       e.valor::text AS valor, e.aforo,
-                       coalesce(v.asistentes, 0)::int AS asistentes,
-                       e.cancelado_en
-                FROM ops.eventos e
-                LEFT JOIN geo.municipios m ON m.id = e.municipio_id
-                LEFT JOIN ops.v_aforo_evento v ON v.evento_id = e.id
-                WHERE e.id = %s
-                """,
-                (evento_id,),
-            )
-            row = await cur.fetchone()
-            if row is None:
+            evento = await _fetch_evento_out(cur, evento_id)
+            if evento is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={"codigo": "no_encontrado", "mensaje": "El evento no existe."},
                 )
-            return EventoOut(**row)
+            return evento
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
@@ -154,18 +186,13 @@ async def crear_evento(
 ) -> EventoOut:
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
-            municipio_id = body.municipio_id
-            municipio_nombre = body.municipio.strip() if body.municipio else None
-            if municipio_id is None and municipio_nombre:
-                await cur.execute(
-                    "SELECT id, nombre FROM geo.municipios WHERE nombre ILIKE %s LIMIT 1",
-                    (municipio_nombre,),
-                )
-                muni_row = await cur.fetchone()
-                if muni_row is not None:
-                    municipio_id = muni_row["id"]
-                    municipio_nombre = muni_row["nombre"]
-
+            municipio_id, seccion_id = await _resolver_ubicacion(
+                cur,
+                municipio_id=body.municipio_id,
+                municipio=body.municipio,
+                seccion_id=body.seccion_id,
+                seccion=body.seccion,
+            )
             await cur.execute(
                 """
                 INSERT INTO ops.eventos (
@@ -173,8 +200,7 @@ async def crear_evento(
                     municipio_id, seccion_id, valor, aforo, creado_por
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::ops.valor_evento, %s, %s)
-                RETURNING id, nombre, tipo, fecha, hora, lugar, municipio_id,
-                          seccion_id, valor::text AS valor, aforo, cancelado_en
+                RETURNING id
                 """,
                 (
                     user.organizacion_id,
@@ -184,14 +210,16 @@ async def crear_evento(
                     body.hora,
                     body.lugar.strip(),
                     municipio_id,
-                    body.seccion_id,
+                    seccion_id,
                     body.valor,
                     body.aforo,
                     user.usuario_id,
                 ),
             )
-            row = await cur.fetchone()
-            return EventoOut(**row, municipio=municipio_nombre, asistentes=0)
+            inserted = await cur.fetchone()
+            evento = await _fetch_evento_out(cur, inserted["id"])
+            assert evento is not None
+            return evento
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
@@ -203,6 +231,7 @@ async def actualizar_evento(
     user: SessionUser = Depends(require_permiso("eventos:crear")),
     db: DatabaseManager = Depends(get_db_manager),
 ) -> EventoOut:
+    data = body.model_dump(exclude_unset=True)
     updates: list[str] = []
     params: list[object] = []
 
@@ -212,16 +241,14 @@ async def actualizar_evento(
         "fecha": "fecha = %s",
         "hora": "hora = %s",
         "lugar": "lugar = %s",
-        "municipio_id": "municipio_id = %s",
-        "seccion_id": "seccion_id = %s",
         "aforo": "aforo = %s",
     }
-    data = body.model_dump(exclude_unset=True)
     for key, expr in field_map.items():
         if key in data:
             updates.append(expr)
             val = data[key]
             params.append(val.strip() if isinstance(val, str) else val)
+
     if "valor" in data and data["valor"] is not None:
         updates.append("valor = %s::ops.valor_evento")
         params.append(data["valor"])
@@ -230,23 +257,40 @@ async def actualizar_evento(
     elif data.get("cancelar") is False:
         updates.append("cancelado_en = NULL")
 
-    if not updates:
+    wants_location = any(k in data for k in ("municipio_id", "municipio", "seccion_id", "seccion"))
+    if not updates and not wants_location:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"codigo": "sin_cambios", "mensaje": "No se enviaron campos para actualizar."},
         )
 
-    params.append(evento_id)
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            if wants_location:
+                muni_id, sec_id = await _resolver_ubicacion(
+                    cur,
+                    municipio_id=data.get("municipio_id"),
+                    municipio=data.get("municipio"),
+                    seccion_id=data.get("seccion_id"),
+                    seccion=data.get("seccion"),
+                )
+                if "municipio_id" in data or "municipio" in data or sec_id is not None:
+                    if muni_id is not None or "municipio_id" in data:
+                        updates.append("municipio_id = %s")
+                        params.append(muni_id)
+                if "seccion_id" in data or "seccion" in data:
+                    updates.append("seccion_id = %s")
+                    params.append(sec_id)
+
+            if not updates:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={"codigo": "sin_cambios", "mensaje": "No se encontraron cambios válidos para actualizar."},
+                )
+
+            params.append(evento_id)
             await cur.execute(
-                f"""
-                UPDATE ops.eventos
-                   SET {', '.join(updates)}
-                 WHERE id = %s
-                RETURNING id, nombre, tipo, fecha, hora, lugar, municipio_id,
-                          seccion_id, valor::text AS valor, aforo, cancelado_en
-                """,
+                f"UPDATE ops.eventos SET {', '.join(updates)} WHERE id = %s RETURNING id",
                 params,
             )
             row = await cur.fetchone()
@@ -255,7 +299,9 @@ async def actualizar_evento(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={"codigo": "no_encontrado", "mensaje": "El evento no existe."},
                 )
-            return EventoOut(**row, asistentes=0)
+            evento = await _fetch_evento_out(cur, evento_id)
+            assert evento is not None
+            return evento
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 

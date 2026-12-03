@@ -1,18 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CircleMarker, MapContainer, TileLayer, Tooltip, useMap } from 'react-leaflet'
+import { useEffect, useMemo, useState, type ComponentProps } from 'react'
+import { CircleMarker, GeoJSON, MapContainer, TileLayer, Tooltip, useMap } from 'react-leaflet'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
-import { num } from '../services/format'
+import { conteoPrivado, num } from '../services/format'
 import { Panel, Seg } from '../components/ui'
-import type { Partido, Seccion } from '../types'
+import type { MapaFeature, Partido, Seccion } from '../types'
 
-// Teselas del mapa. Por defecto OpenStreetMap (sin llave, para desarrollo y uso ligero).
-// Para producción define VITE_TILES_URL (y VITE_TILES_ATTRIBUTION) con un proveedor propio.
 const TILES_URL = import.meta.env.VITE_TILES_URL ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const TILES_ATTR = import.meta.env.VITE_TILES_ATTRIBUTION ?? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 
 type Modo = 'asistencia' | 'historico' | 'cobertura'
+type GeoJsonData = ComponentProps<typeof GeoJSON>['data']
 
 function VuelaA({ s }: { s: Seccion | null }) {
   const map = useMap()
@@ -24,6 +23,8 @@ export default function MapPage() {
   const { viz } = useSesion()
   const { data: secciones } = useAsync(() => api.listarSecciones(), [])
   const [modo, setModo] = useState<Modo>('asistencia')
+  const capaApi = modo === 'asistencia' ? 'asistentes' : modo === 'historico' ? 'margen' : 'cobertura'
+  const { data: geojson } = useAsync(() => api.obtenerMapaGeojson(capaApi), [capaApi])
   const [municipio, setMunicipio] = useState('todos')
   const [selId, setSelId] = useState<number | null>(null)
 
@@ -33,29 +34,41 @@ export default function MapPage() {
   const prioritarias = useMemo(() => visibles.filter(s => !s.visitada).sort((a, b) => a.margen - b.margen).slice(0, 6), [visibles])
   const sel = visibles.find(s => s.id === selId) ?? null
 
+  const featuresPoligono = useMemo(
+    () => (geojson?.features ?? []).filter(
+      f => (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')
+        && (municipio === 'todos' || f.properties.municipio === municipio),
+    ),
+    [geojson, municipio],
+  )
+  const numerosConPoligono = useMemo(() => new Set(featuresPoligono.map(f => f.properties.numero)), [featuresPoligono])
+  const puntosFallback = useMemo(() => visibles.filter(s => !numerosConPoligono.has(s.id)), [visibles, numerosConPoligono])
+
   if (!secciones) return <p className="muted">Cargando…</p>
 
-  const estilo = (s: Seccion) => {
+  const estilo = (s: { asistentes: number; historico: Partido | null; margen: number | null; visitada: boolean }) => {
+    const partido = s.historico ?? 'A'
+    const margen = s.margen ?? 0
     if (modo === 'asistencia') {
-      const t = s.asistentes / maxAsist
-      return { color: viz.accent, fillColor: viz.accent, fillOpacity: 0.14 + t * 0.72, radius: 5 + Math.sqrt(t) * 15, weight: 1.5 }
+      const efectivo = s.asistentes > 0 && s.asistentes < 5 ? 5 : s.asistentes
+      const t = efectivo / Math.max(5, maxAsist)
+      return { color: viz.accent, fillColor: viz.accent, fillOpacity: s.asistentes === 0 ? 0.06 : 0.16 + t * 0.68, radius: 5 + Math.sqrt(t) * 15, weight: 1.5 }
     }
     if (modo === 'historico') {
-      const c = viz.partido[s.historico]
-      return { color: c, fillColor: c, fillOpacity: 0.3 + (s.margen / 30) * 0.55, radius: 9, weight: 1.5 }
+      const c = viz.partido[partido]
+      return { color: c, fillColor: c, fillOpacity: 0.3 + Math.min(1, margen / 30) * 0.55, radius: 9, weight: 1.5 }
     }
     return s.visitada
-      ? { color: viz.accent, fillColor: viz.accent, fillOpacity: 0.8, radius: 7, weight: 1.5 }
-      : { color: viz.ink2, fillColor: viz.ink2, fillOpacity: 0.06, radius: 7, weight: 2 }
+      ? { color: viz.accent, fillColor: viz.accent, fillOpacity: 0.72, radius: 7, weight: 1.5 }
+      : { color: viz.ink2, fillColor: viz.ink2, fillOpacity: 0.08, radius: 7, weight: 2 }
   }
-
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Mapa de secciones</h1>
-          <p>Cada círculo es una sección electoral. Los datos van agregados por sección, no por domicilio de personas.</p>
+          <p>Cada polígono es una sección electoral. Los datos van agregados por sección y se ocultan conteos exactos menores a 5.</p>
         </div>
       </div>
 
@@ -64,13 +77,39 @@ export default function MapPage() {
           <MapContainer center={[20.97, -89.62]} zoom={9} scrollWheelZoom>
             <TileLayer key={viz.modo} attribution={TILES_ATTR} url={TILES_URL} maxZoom={19} className={viz.modo === 'oscuro' ? 'tiles-oscuro' : 'tiles-claro'} />
             <VuelaA s={sel} />
-            {visibles.map(s => {
+
+            {featuresPoligono.length > 0 && (
+              <GeoJSON
+                key={`${modo}-${viz.modo}-${municipio}-${selId}-${featuresPoligono.length}`}
+                data={{ type: 'FeatureCollection', features: featuresPoligono } as unknown as GeoJsonData}
+                style={feature => {
+                  const f = feature as unknown as MapaFeature | undefined
+                  if (!f) return {}
+                  const st = estilo(f.properties)
+                  const esSel = f.properties.numero === selId
+                  return {
+                    color: esSel ? viz.ink : st.color,
+                    fillColor: st.fillColor,
+                    fillOpacity: st.fillOpacity,
+                    weight: esSel ? 3 : st.weight,
+                  }
+                }}
+                onEachFeature={(feature, layer) => {
+                  const f = feature as unknown as MapaFeature
+                  const p = f.properties
+                  layer.bindTooltip(`Sección ${p.numero} · ${p.municipio} (${conteoPrivado(p.asistentes)} asist.)`, { sticky: true })
+                  layer.on('click', () => setSelId(p.numero))
+                }}
+              />
+            )}
+
+            {puntosFallback.map(s => {
               const st = estilo(s)
               return (
                 <CircleMarker key={`${s.id}-${modo}-${viz.modo}-${s.id === selId}`} center={[s.lat, s.lng]} radius={st.radius}
                   pathOptions={{ color: s.id === selId ? viz.ink : st.color, fillColor: st.fillColor, fillOpacity: st.fillOpacity, weight: s.id === selId ? 3 : st.weight }}
                   eventHandlers={{ click: () => setSelId(s.id) }}>
-                  <Tooltip direction="top" offset={[0, -6]}>Sección {s.id} · {s.municipio}</Tooltip>
+                  <Tooltip direction="top" offset={[0, -6]}>Sección {s.id} · {s.municipio} ({conteoPrivado(s.asistentes)} asist.)</Tooltip>
                 </CircleMarker>
               )
             })}
@@ -89,7 +128,7 @@ export default function MapPage() {
               {modo === 'asistencia' && (
                 <div>
                   <div className="scale"><span>Pocos</span><span className="ramp" style={{ background: `linear-gradient(90deg, ${viz.accent}24, ${viz.accent}e0)` }} /><span>Muchos</span></div>
-                  <small>Asistentes registrados por sección (máximo {num(maxAsist)}).</small>
+                  <small>Asistentes registrados por sección (máximo {conteoPrivado(maxAsist)}).</small>
                 </div>
               )}
               {modo === 'historico' && (
@@ -110,7 +149,7 @@ export default function MapPage() {
           {sel && (
             <Panel title={`Sección ${sel.id}`} sub={sel.municipio}>
               <div className="form-grid" style={{ gap: 10 }}>
-                <div><small>Asistentes</small><div className="display num" style={{ fontSize: '1.6rem', fontWeight: 650 }}>{num(sel.asistentes)}</div></div>
+                <div><small>Asistentes</small><div className="display num" style={{ fontSize: '1.6rem', fontWeight: 650 }}>{conteoPrivado(sel.asistentes)}</div></div>
                 <div><small>Resultado anterior</small><div style={{ fontWeight: 600 }}><span style={{ color: 'var(--muted)' }}>●</span> Partido {sel.historico}, +{sel.margen} pts</div></div>
               </div>
               <p className="sub" style={{ marginTop: 10 }}>{sel.visitada ? 'El candidato ya visitó esta sección.' : 'Todavía sin visita del candidato.'}</p>
