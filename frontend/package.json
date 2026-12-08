@@ -6,17 +6,22 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "predev": "node scripts/copiar-ocr.mjs",
+    "prebuild": "node scripts/copiar-ocr.mjs",
+    "test:ocr": "npx tsx --test src/services/ocr/parseCredencial.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.2.10",
     "@fontsource-variable/instrument-sans": "^5.2.8",
+    "@tesseract.js-data/spa": "^1.0.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.77.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-leaflet": "^5.0.0",
-    "react-router-dom": "^7.18.6"
+    "react-router-dom": "^7.18.6",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.22",

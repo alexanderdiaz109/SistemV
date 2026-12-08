@@ -8,6 +8,14 @@
         --nombre "Nombre Apellido" --correo persona@dominio.mx
       Crea la organización (si no existe) y su primer administrador, con contraseña aleatoria.
 
+  python scripts/admin_tools.py agregar-seccion --numero 456 --municipio 050
+      Da de alta UNA sección en el catálogo (municipio = clave INEGI de 3 dígitos, ej. 050 = Mérida).
+      Útil para probar con tu propia credencial mientras no cargas el catálogo oficial.
+
+  python scripts/admin_tools.py importar-secciones --archivo secciones.csv
+      Carga el catálogo de secciones desde un CSV con columnas "seccion,municipio"
+      (municipio = clave INEGI de 3 dígitos, o de 5 con el 31 de Yucatán). Se puede repetir sin duplicar.
+
 Variables opcionales (para pruebas fuera de Docker): VOT_PSQL, VOT_HASH_CMD.
 """
 from __future__ import annotations
@@ -97,6 +105,56 @@ def crear_admin(espacio: str, organizacion: str, nombre: str, correo: str) -> No
     print(f"Contraseña (se muestra UNA vez): {pw}")
 
 
+def _claves_municipio(valor: str) -> str:
+    v = valor.strip()
+    if not v.isdigit() or len(v) not in (3, 5) or (len(v) == 5 and not v.startswith("31")):
+        raise SystemExit(f"Municipio inválido: {valor!r}. Usa la clave INEGI de 3 dígitos (ej. 050) o de 5 (31050).")
+    return v[-3:]
+
+
+def _cargar_secciones(pares: list[tuple[int, str]]) -> None:
+    csv = "seccion,municipio\n" + "".join(f"{n},{m}\n" for n, m in pares)
+    sql = (
+        "BEGIN;\nCREATE TEMP TABLE _sec (numero int, mun text) ON COMMIT DROP;\n"
+        "COPY _sec FROM STDIN WITH (FORMAT csv, HEADER true);\n" + csv + "\\.\n"
+        "CREATE TEMP TABLE _res ON COMMIT DROP AS "
+        "WITH up AS (INSERT INTO geo.secciones (numero, municipio_id) "
+        "SELECT s.numero, m.id FROM _sec s JOIN geo.municipios m ON m.clave_inegi = s.mun "
+        "ON CONFLICT (numero) DO UPDATE SET municipio_id = EXCLUDED.municipio_id RETURNING 1) SELECT count(*) AS n FROM up;\n"
+        "SELECT (SELECT n FROM _res) || ' cargadas, ' || (SELECT count(*) FROM _sec s WHERE NOT EXISTS "
+        "(SELECT 1 FROM geo.municipios m WHERE m.clave_inegi = s.mun)) || ' con municipio desconocido';\nCOMMIT;\n"
+    )
+    for db in BASES.values():
+        print(f"{db}: {_psql(db, sql, tuples=True).splitlines()[-1]}")
+
+
+def agregar_seccion(numero: int, municipio: str) -> None:
+    if not 1 <= numero <= 9999:
+        raise SystemExit("La sección debe estar entre 1 y 9999.")
+    _cargar_secciones([(numero, _claves_municipio(municipio))])
+
+
+def importar_secciones(archivo: str) -> None:
+    import csv as _csv
+    pares: list[tuple[int, str]] = []
+    with open(archivo, newline="", encoding="utf-8-sig") as f:
+        lector = _csv.DictReader(f)
+        campos = {c.strip().lower(): c for c in (lector.fieldnames or [])}
+        if "seccion" not in campos or "municipio" not in campos:
+            raise SystemExit('El CSV debe tener las columnas "seccion" y "municipio".')
+        for i, fila in enumerate(lector, start=2):
+            try:
+                n = int(fila[campos["seccion"]].strip())
+            except ValueError:
+                raise SystemExit(f"Línea {i}: sección inválida {fila[campos['seccion']]!r}.")
+            if not 1 <= n <= 9999:
+                raise SystemExit(f"Línea {i}: la sección {n} está fuera de rango.")
+            pares.append((n, _claves_municipio(fila[campos["municipio"]])))
+    if not pares:
+        raise SystemExit("El CSV no trae filas.")
+    _cargar_secciones(pares)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -106,9 +164,18 @@ def main() -> int:
     c.add_argument("--organizacion", required=True)
     c.add_argument("--nombre", required=True)
     c.add_argument("--correo", required=True)
+    sc = sub.add_parser("agregar-seccion")
+    sc.add_argument("--numero", type=int, required=True)
+    sc.add_argument("--municipio", required=True)
+    si = sub.add_parser("importar-secciones")
+    si.add_argument("--archivo", required=True)
     a = p.parse_args()
     if a.cmd == "cambiar-claves-demo":
         cambiar_claves_demo()
+    elif a.cmd == "agregar-seccion":
+        agregar_seccion(a.numero, a.municipio)
+    elif a.cmd == "importar-secciones":
+        importar_secciones(a.archivo)
     else:
         crear_admin(a.espacio, a.organizacion, a.nombre, a.correo)
     return 0

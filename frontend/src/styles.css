@@ -307,3 +307,41 @@ small, .sub { color: var(--ink-2); font-size: .84rem; }
 }
 @media (min-width: 1700px) { .cols-8-4 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
 @media (min-width: 2200px) { body { font-size: 16px; }  }
+
+/* ───────── Captura: lectura de la credencial ───────── */
+.field.dudoso input { border-color: #d19a1f; background: var(--warn-bg); }
+.field.dudoso::after { content: 'Revisa este dato con la credencial'; color: var(--warn-ink); font-weight: 560; font-size: .78rem; }
+.leyendo { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.leyendo .barra { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.leyendo .barra i { display: block; height: 100%; background: var(--accent-mark); border-radius: 99px; transition: width .25s ease; }
+
+/* ───────── Celular: todo un poco más compacto ───────── */
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  h1 { font-size: 1.45rem; }
+  h3 { font-size: .95rem; }
+  small, .sub { font-size: .8rem; }
+  .topbar { padding: 8px 12px; }
+  .page { padding: 14px 12px 32px; }
+  .page-head { margin-bottom: 14px; gap: 10px; }
+  .page-head p { margin-top: 4px; font-size: .88rem; }
+  .panel { padding: 14px; }
+  .panel-h { margin-bottom: 10px; }
+  .hero-main { padding: 16px 16px 6px; }
+  .hero-side { padding: 16px; }
+  .hero-fig .display { font-size: 2.6rem; }
+  .stat { padding: 12px 14px; }
+  .stat .val { font-size: 1.5rem; }
+  .btn { min-height: 40px; padding: 8px 14px; }
+  .field input, .field select { min-height: 40px; padding: 8px 10px; }
+  .search input, .field .search input { padding-left: 34px; }
+  .nav a, .app:not(.rail-open) .nav a { height: 48px; font-size: .66rem; padding: 4px 6px; }
+  .nav svg { width: 20px; height: 20px; }
+  .app, .app.rail-open { padding-bottom: 60px; }
+  /* Tablas: se desplazan de lado en vez de recortarse */
+  .table-wrap, .panel:has(> .tbl) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl { font-size: .86rem; }
+  .tbl th, .tbl td { padding: 8px 8px; }
+  .modal { padding: 16px; } .drawer { padding: 16px; }
+  .map-wrap { height: 62vh; }
+}

@@ -30,6 +30,9 @@ setup_db() {
     GRANT vot_api TO vot_app;
 EOSQL
 
+  echo "Cargando catálogo de municipios de Yucatán en ${db_name}..."
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db_name" -f /catalogo_municipios.sql
+
   if [ "$SEED_DEV" = "true" ]; then
     echo "Cargando seed_dev.sql en ${db_name}..."
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db_name" -f /seed_dev.sql

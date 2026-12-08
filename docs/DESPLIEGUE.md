@@ -13,6 +13,7 @@ Qué hay en el despliegue: `docker-compose.prod.yml` levanta Postgres (sin puert
 
 ## Requisitos
 - Docker Desktop (Windows/Mac) o Docker Engine (Linux), encendido.
+- Node 22 y `npm ci` en `frontend/` si vas a correr el frontend sin Docker (instala el motor de lectura).
 - Python 3 para los scripts de `scripts/`. Si no lo tienes: `docker run --rm -v "${PWD}:/w" -w /w python:3.13-slim python scripts/generar_env.py`
 
 ## Modo A: prueba con túnel (datos ficticios)
@@ -56,6 +57,30 @@ Comprobación rápida en tu laptop: `http://localhost:8080/health` debe responde
    python3 scripts/admin_tools.py crear-admin --espacio campana --organizacion "Nombre de la campaña" --nombre "Nombre Apellido" --correo persona@dominio.mx
    ```
    (repite con `--espacio gobierno` si usarás ese espacio). La contraseña se muestra una sola vez.
+
+## Quitar los datos de demostración y usar datos reales
+
+La base de demostración trae usuarios `@ejemplo.mx`, eventos y asistentes inventados, y secciones con ubicaciones de mentira. Para empezar limpio:
+
+1. En el `.env` pon `SEED_DEV=false`.
+2. Recrea las bases vacías (**esto borra todos los datos**): `docker compose -f docker-compose.prod.yml down -v` y luego `docker compose -f docker-compose.prod.yml up -d --build`.
+3. Los 106 municipios de Yucatán ya se cargan solos (es un catálogo público).
+4. Carga las **secciones**. Sin ellas, registrar a alguien falla con "La sección N no existe en el catálogo":
+   - Catálogo completo: un CSV con las columnas `seccion,municipio` (municipio = clave INEGI, ej. `050` o `31050`), tomado del catálogo oficial de secciones del INE:
+     `python scripts/admin_tools.py importar-secciones --archivo secciones.csv`
+   - Solo para probar con tu propia credencial: `python scripts/admin_tools.py agregar-seccion --numero 456 --municipio 050`
+5. Crea el primer administrador: `python scripts/admin_tools.py crear-admin --espacio campana --organizacion "Nombre" --nombre "Nombre Apellido" --correo persona@dominio.mx`
+6. Los eventos se crean desde la app (no hay eventos de ejemplo).
+7. Los polígonos del mapa salen de la cartografía electoral del INE, con el importador del backend (`python -m app.importar_datos --workspace ambas --secciones archivo.geojson`; ver `backend/README.md`). Sin ellos el mapa se ve vacío, pero la captura y las estadísticas funcionan.
+
+## Cómo funciona la lectura de la credencial
+
+- Se toma una foto del frente (y, opcionalmente, del reverso). El texto se lee **dentro del teléfono**; las fotos no se envían a ningún servidor.
+- El motor de lectura pesa unos 15 MB: se descarga la primera vez que se abre la captura con conexión y queda guardado para usarlo sin red.
+- Nunca se registra a ciegas: la pantalla de revisión pide confirmar cada dato, y marca en amarillo los que no pasaron las validaciones (formato, fecha, coincidencia entre clave de elector y CURP, dígito verificador de la CURP).
+- Para leer mejor: buena luz, sin reflejos del holograma, credencial completa y recta dentro del marco.
+- Se probó con credenciales de prueba generadas, no con credenciales reales: la exactitud con fotos reales de teléfono hay que medirla y afinarla en campo.
+- Si cambias la versión del motor, sube el nombre de la caché en `frontend/public/sw.js`.
 
 ## Operación diaria
 

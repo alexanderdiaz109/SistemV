@@ -14,6 +14,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema:/schema:ro
       - ./db/seed_dev.sql:/seed_dev.sql:ro
+      - ./db/catalogo_municipios.sql:/catalogo_municipios.sql:ro
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d vot_campana && pg_isready -U ${POSTGRES_USER:-postgres} -d vot_gobierno"]

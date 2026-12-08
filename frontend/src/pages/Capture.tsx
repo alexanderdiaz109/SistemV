@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, Wand2, WifiOff } from 'lucide-react'
+import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, ScanText, WifiOff } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
@@ -8,6 +8,8 @@ import { puedeCapturar } from '../services/scoring'
 import { enmascara, normaliza, validaClaveElector, validaCurp, validaSeccion, validaVigencia } from '../services/validators'
 import { contarOffline, eliminarOffline, encolarOffline, listarOffline, type AsistentePendiente } from '../services/offlineQueue'
 import { Avatar, ValorMark, Vacio } from '../components/ui'
+import { leerCredencial, precalentarOcr } from '../services/ocr/leerCredencial'
+import { lecturaVacia, type Campo } from '../services/ocr/parseCredencial'
 
 type Borrador = Omit<AsistentePendiente, 'opId' | 'capturadoEn'>
 const vacio = (eventoId: string, por: string): Borrador => ({ eventoId, nombre: '', claveElector: '', curp: '', seccion: 0, vigencia: 0, consentimiento: false, registradoPor: por })
@@ -40,6 +42,13 @@ export default function Capture() {
   const [paso, setPaso] = useState(0)
   const [frente, setFrente] = useState<string | null>(null)
   const [reverso, setReverso] = useState<string | null>(null)
+  // Las fotos se quedan en la memoria del teléfono: solo sirven para leer los datos y nunca se envían.
+  const [archivoFrente, setArchivoFrente] = useState<File | null>(null)
+  const [archivoReverso, setArchivoReverso] = useState<File | null>(null)
+  const [leyendo, setLeyendo] = useState<{ etapa: string; fraccion: number } | null>(null)
+  const [dudosos, setDudosos] = useState<Campo[]>([])
+  const [avisosLectura, setAvisosLectura] = useState<string[]>([])
+  const [leidoAuto, setLeidoAuto] = useState(false)
   const [b, setB] = useState<Borrador>(vacio(id, usuario))
   const [errores, setErrores] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'bad'; texto: string } | null>(null)
@@ -78,6 +87,9 @@ export default function Capture() {
 
   useEffect(() => () => { if (frente) URL.revokeObjectURL(frente); if (reverso) URL.revokeObjectURL(reverso) }, [frente, reverso])
 
+  // Con conexión, deja listo el motor de lectura para que después funcione también sin red.
+  useEffect(() => { if (navigator.onLine) precalentarOcr() }, [])
+
   if (loading) return <p className="muted">Cargando…</p>
   if (!evento) return <Vacio titulo="Ese evento no existe"><Link to="/eventos">Volver a eventos</Link></Vacio>
   if (!puedeCapturar(evento)) {
@@ -93,13 +105,25 @@ export default function Capture() {
 
   const set = <K extends keyof Borrador>(k: K, v: Borrador[K]) => setB(p => ({ ...p, [k]: v }))
 
-  // DEMO: la lectura real (OCR) se conectará al backend. Aquí solo se rellenan datos de ejemplo.
-  const leerDemo = () => {
-    const n = Math.floor(Math.random() * 90000) + 10000
-    const seccionesDemo = [101, 102, 103, 104, 105, 201, 301, 401, 501, 601, 701]
-    setB(p => ({ ...p, nombre: 'PERSONA DE EJEMPLO', claveElector: `PRZJEM90010131H${String(n).slice(0, 3)}`, curp: `PEJP900101HYNRRS0${n % 10}`, seccion: seccionesDemo[n % seccionesDemo.length], vigencia: new Date().getFullYear() + 4 }))
-    setPaso(2)
+  const leer = async () => {
+    if (!archivoFrente) return
+    setMsg(null)
+    setLeyendo({ etapa: 'Preparando…', fraccion: 0 })
+    try {
+      const l = await leerCredencial(archivoFrente, archivoReverso, (etapa, fraccion) => setLeyendo({ etapa, fraccion }))
+      if (lecturaVacia(l)) {
+        setMsg({ tipo: 'bad', texto: 'No se pudo leer la credencial. Repite la foto con buena luz, sin reflejos y con la credencial completa dentro del marco, o captura los datos a mano.' })
+        return
+      }
+      setB(p => ({ ...p, nombre: l.nombre ?? '', claveElector: l.claveElector ?? '', curp: l.curp ?? '', seccion: l.seccion ?? 0, vigencia: l.vigencia ?? 0 }))
+      setDudosos(l.dudosos); setAvisosLectura(l.avisos); setLeidoAuto(true)
+      setPaso(2)
+    } catch {
+      setMsg({ tipo: 'bad', texto: 'No se pudo iniciar la lectura automática (¿es la primera vez y no hay conexión?). Puedes capturar los datos a mano.' })
+    } finally { setLeyendo(null) }
   }
+
+  const dudoso = (c: Campo) => leidoAuto && dudosos.includes(c)
 
   const valida = () => {
     const e: Record<string, string> = {}
@@ -123,7 +147,7 @@ export default function Capture() {
       curp: normaliza(b.curp),
       registradoPor: usuario,
       opId: crypto.randomUUID(),
-      metodoCaptura: frente || reverso ? 'escaneo' : 'manual',
+      metodoCaptura: leidoAuto ? 'escaneo' : 'manual',
       metodoConsentimiento: 'aviso_en_app',
       capturadoEn: new Date().toISOString(),
     }
@@ -147,8 +171,11 @@ export default function Capture() {
           }
         }
       }
-      setFrente(null); setReverso(null); setB(vacio(id, usuario)); setErrores({}); setPaso(0)
-    } catch (e) { setMsg({ tipo: 'bad', texto: (e as Error).message }) }
+      setFrente(null); setReverso(null); setArchivoFrente(null); setArchivoReverso(null); setDudosos([]); setAvisosLectura([]); setLeidoAuto(false); setB(vacio(id, usuario)); setErrores({}); setPaso(0)
+    } catch (e) {
+      const texto = (e as Error).message
+      setMsg({ tipo: 'bad', texto: /catálogo/i.test(texto) ? `${texto} Revisa que el número de sección esté bien leído; si es correcto, pide al administrador que la agregue al catálogo.` : texto })
+    }
   }
 
   const PASOS = ['Frente', 'Reverso', 'Datos']
@@ -174,25 +201,34 @@ export default function Capture() {
           {msg && <div className={`msg ${msg.tipo}`} role="status">{msg.texto}</div>}
 
           {paso === 0 && (<>
-            <Marco lado="frente" url={frente} onFile={f => setFrente(URL.createObjectURL(f))} onRepetir={() => setFrente(null)} />
+            <Marco lado="frente" url={frente} onFile={f => { setArchivoFrente(f); setFrente(URL.createObjectURL(f)) }} onRepetir={() => { setArchivoFrente(null); setFrente(null) }} />
+            <small className="muted">La foto se queda en tu teléfono: solo se usa para leer los datos y no se envía.</small>
             <button className="btn primary block" disabled={!frente} onClick={() => setPaso(1)}>Continuar con el reverso</button>
             <button className="btn ghost" onClick={() => setPaso(2)}>Capturar los datos a mano</button>
           </>)}
 
           {paso === 1 && (<>
-            <Marco lado="reverso" url={reverso} onFile={f => setReverso(URL.createObjectURL(f))} onRepetir={() => setReverso(null)} />
-            <button className="btn primary block" disabled={!reverso} onClick={leerDemo}><Wand2 size={17} />Leer datos (demo)</button>
-            <button className="btn ghost" onClick={() => setPaso(0)}>Volver al frente</button>
+            <Marco lado="reverso" url={reverso} onFile={f => { setArchivoReverso(f); setReverso(URL.createObjectURL(f)) }} onRepetir={() => { setArchivoReverso(null); setReverso(null) }} />
+            {leyendo ? (
+              <div className="leyendo" role="status" aria-live="polite">
+                <strong>{leyendo.etapa}</strong>
+                <div className="barra"><i style={{ width: `${Math.round(leyendo.fraccion * 100)}%` }} /></div>
+                <small>La primera lectura puede tardar un poco más mientras se prepara el motor.</small>
+              </div>
+            ) : (<>
+              <button className="btn primary block" disabled={!archivoFrente} onClick={leer}><ScanText size={17} />{reverso ? 'Leer datos' : 'Leer solo con el frente'}</button>
+              <button className="btn ghost" onClick={() => setPaso(0)}>Volver al frente</button>
+            </>)}
           </>)}
 
           {paso === 2 && (<>
-            <div className="msg warn">Revisa los datos antes de registrar. La lectura automática está en modo demostración.</div>
-            <label className="field">Nombre completo<input value={b.nombre} onChange={e => set('nombre', e.target.value)} autoComplete="off" />{errores.nombre && <span className="err">{errores.nombre}</span>}</label>
-            <label className="field">Clave de elector<input maxLength={18} value={b.claveElector} onChange={e => set('claveElector', e.target.value.toUpperCase())} autoComplete="off" />{errores.claveElector && <span className="err">{errores.claveElector}</span>}</label>
-            <label className="field">CURP<input maxLength={18} value={b.curp} onChange={e => set('curp', e.target.value.toUpperCase())} autoComplete="off" />{errores.curp && <span className="err">{errores.curp}</span>}</label>
+            {leidoAuto && <div className="msg warn">Compara cada dato con la credencial antes de registrar. {dudosos.length > 0 ? 'Los campos marcados no se leyeron con seguridad.' : 'La lectura pasó las validaciones, pero siempre confirma tú.'}{avisosLectura.map(a => <span key={a} style={{ display: 'block', marginTop: 4 }}>• {a}</span>)}</div>}
+            <label className={`field${dudoso('nombre') ? ' dudoso' : ''}`}>Nombre completo<input value={b.nombre} onChange={e => set('nombre', e.target.value)} autoComplete="off" />{errores.nombre && <span className="err">{errores.nombre}</span>}</label>
+            <label className={`field${dudoso('claveElector') ? ' dudoso' : ''}`}>Clave de elector<input maxLength={18} value={b.claveElector} onChange={e => set('claveElector', e.target.value.toUpperCase())} autoComplete="off" />{errores.claveElector && <span className="err">{errores.claveElector}</span>}</label>
+            <label className={`field${dudoso('curp') ? ' dudoso' : ''}`}>CURP<input maxLength={18} value={b.curp} onChange={e => set('curp', e.target.value.toUpperCase())} autoComplete="off" />{errores.curp && <span className="err">{errores.curp}</span>}</label>
             <div className="form-grid">
-              <label className="field">Sección<input inputMode="numeric" value={b.seccion || ''} onChange={e => set('seccion', Number(e.target.value.replace(/\D/g, '')))} />{errores.seccion && <span className="err">{errores.seccion}</span>}</label>
-              <label className="field">Vigencia (año)<input inputMode="numeric" value={b.vigencia || ''} onChange={e => set('vigencia', Number(e.target.value.replace(/\D/g, '')))} />{errores.vigencia && <span className="err">{errores.vigencia}</span>}</label>
+              <label className={`field${dudoso('seccion') ? ' dudoso' : ''}`}>Sección<input inputMode="numeric" value={b.seccion || ''} onChange={e => set('seccion', Number(e.target.value.replace(/\D/g, '')))} />{errores.seccion && <span className="err">{errores.seccion}</span>}</label>
+              <label className={`field${dudoso('vigencia') ? ' dudoso' : ''}`}>Vigencia (año)<input inputMode="numeric" value={b.vigencia || ''} onChange={e => set('vigencia', Number(e.target.value.replace(/\D/g, '')))} />{errores.vigencia && <span className="err">{errores.vigencia}</span>}</label>
             </div>
             <label className="chk">
               <input type="checkbox" checked={b.consentimiento} onChange={e => set('consentimiento', e.target.checked)} />
