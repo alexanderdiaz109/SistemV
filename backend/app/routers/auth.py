@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth import (
     SessionUser,
@@ -11,6 +11,7 @@ from ..auth import (
     create_refresh_token,
     get_current_user,
     get_db_manager,
+    hash_password,
     verify_password,
 )
 from ..config import Settings, get_settings
@@ -20,18 +21,42 @@ from ..schemas import LoginRequest, LogoutRequest, RefreshRequest, TokenResponse
 
 router = APIRouter(tags=["auth"])
 
+# Hash de relleno: se verifica cuando el correo no existe, para que responder tarde lo mismo
+# y no revelar qué correos están registrados.
+_HASH_RELLENO = hash_password("relleno-para-igualar-tiempos")
+
+
+def _ip_cliente(request: Request, settings: Settings) -> str:
+    if settings.trust_proxy_headers:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            return xff.split(",")[0].strip()
+    return request.client.host if request.client else "desconocida"
+
 
 @router.post("/auth/login", response_model=TokenResponse)
 async def login(
     body: LoginRequest,
+    request: Request,
     db: DatabaseManager = Depends(get_db_manager),
     settings: Settings = Depends(get_settings),
 ) -> TokenResponse:
+    limiter = request.app.state.limiter
+    clave = limiter.clave(body.correo, _ip_cliente(request, settings))
+    espera = limiter.segundos_bloqueo(clave)
+    if espera:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"codigo": "demasiados_intentos", "mensaje": f"Demasiados intentos. Espera {max(1, espera // 60 + (1 if espera % 60 else 0))} min e inténtalo de nuevo."},
+            headers={"Retry-After": str(espera)},
+        )
     try:
         async with db.anon_tx(body.workspace) as cur:
             await cur.execute("SELECT * FROM app.autenticar_por_correo(%s)", (body.correo.strip(),))
             row = await cur.fetchone()
-            if row is None or not row["activo"] or not verify_password(body.password, row["password_hash"]):
+            ok = verify_password(body.password, row["password_hash"] if row else _HASH_RELLENO)
+            if row is None or not row["activo"] or not ok:
+                limiter.registrar_fallo(clave)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={"codigo": "credenciales_invalidas", "mensaje": "Correo o contraseña incorrectos."},
@@ -47,6 +72,7 @@ async def login(
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
+    limiter.registrar_exito(clave)
     access = create_access_token(
         usuario_id=str(row["id"]),
         organizacion_id=str(row["organizacion_id"]),

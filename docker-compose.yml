@@ -9,7 +9,7 @@ services:
       VOT_APP_PASSWORD: ${VOT_APP_PASSWORD:-vot_dev_pass}
       SEED_DEV: ${SEED_DEV:-true}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema:/schema:ro
@@ -35,9 +35,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-jwt-secret-change-in-prod-32bytes}
       AES_KEY_B64: ${AES_KEY_B64:-MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=}
       HMAC_PEPPER_B64: ${HMAC_PEPPER_B64:-MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE=}
-      CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
 
 volumes:
   pgdata:

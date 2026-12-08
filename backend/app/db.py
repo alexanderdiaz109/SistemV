@@ -116,4 +116,18 @@ class DatabaseManager:
                         "set_config('app.rol', %s, true)",
                         (organizacion_id, usuario_id, rol),
                     )
+                    # El token vale 15 min; aquí se confirma contra la base que la cuenta sigue activa
+                    # y que el rol no cambió. Si cambió, el cliente renueva la sesión y recibe el rol nuevo.
+                    await cur.execute("SELECT activo, rol::text AS rol FROM app.usuarios WHERE id = %s", (usuario_id,))
+                    fila = await cur.fetchone()
+                    if fila is None or not fila["activo"]:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail={"codigo": "usuario_inactivo", "mensaje": "La cuenta ya no está activa."},
+                        )
+                    if fila["rol"] != rol:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail={"codigo": "token_obsoleto", "mensaje": "Tus permisos cambiaron; vuelve a iniciar sesión."},
+                        )
                     yield cur

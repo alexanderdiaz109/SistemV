@@ -327,8 +327,8 @@ BEGIN
   UPDATE ops.personas
      SET nombre_completo = '[cancelado]',
          clave_elector_cifrada = '\x', curp_cifrada = '\x',
-         clave_elector_hash = digest(gen_random_bytes(32), 'sha256'),
-         curp_hash          = digest(gen_random_bytes(32), 'sha256'),
+         clave_elector_hash = sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')),
+         curp_hash          = sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')),
          clave_elector_ult4 = '----',
          eliminada_en = now()
    WHERE id = p_persona_id AND organizacion_id = app.org_actual() AND eliminada_en IS NULL;

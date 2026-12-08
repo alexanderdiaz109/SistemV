@@ -168,18 +168,7 @@ def test_rls_multi_org_triggers_arco_y_visitas() -> None:
                     (org_a, sec_id, hoy, ev_a, usr_a_cap),
                 )
 
-        with app_conn.transaction():
-            with app_conn.cursor() as cur:
-                _set_rls(cur, org_a, usr_a_admin, "admin")
-                cur.execute("SELECT visitada FROM ops.v_seccion_resumen WHERE numero = 101")
-                assert cur.fetchone()[0] is True
-                cur.execute("SELECT id FROM ops.personas WHERE clave_elector_hash = %s", (cipher.blind_hash(clave),))
-                persona_id = cur.fetchone()[0]
-                cur.execute("SELECT ops.cancelar_persona(%s, 'Prueba ARCO')", (persona_id,))
-                cur.execute("SELECT nombre_completo, eliminada_en FROM ops.personas WHERE id = %s", (persona_id,))
-                nom_cancelado, elim_en = cur.fetchone()
-                assert nom_cancelado == "[cancelado]" and elim_en is not None
-
+        # Duplicado en el mismo evento: rechazado (antes de la cancelación ARCO)
         with pytest.raises(psycopg.errors.UniqueViolation):
             with app_conn.transaction():
                 with app_conn.cursor() as cur:
@@ -200,6 +189,18 @@ def test_rls_multi_org_triggers_arco_y_visitas() -> None:
                             uuid4(),
                         ),
                     )
+
+        with app_conn.transaction():
+            with app_conn.cursor() as cur:
+                _set_rls(cur, org_a, usr_a_admin, "admin")
+                cur.execute("SELECT visitada FROM ops.v_seccion_resumen WHERE numero = 101")
+                assert cur.fetchone()[0] is True
+                cur.execute("SELECT id FROM ops.personas WHERE clave_elector_hash = %s", (cipher.blind_hash(clave),))
+                persona_id = cur.fetchone()[0]
+                cur.execute("SELECT ops.cancelar_persona(%s, 'Prueba ARCO')", (persona_id,))
+                cur.execute("SELECT nombre_completo, eliminada_en FROM ops.personas WHERE id = %s", (persona_id,))
+                nom_cancelado, elim_en = cur.fetchone()
+                assert nom_cancelado == "[cancelado]" and elim_en is not None
 
         # 5) Bitácora inmutable
         with pytest.raises(psycopg.errors.InsufficientPrivilege):

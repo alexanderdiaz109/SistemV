@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     aviso_privacidad_id_default: int = 1
     zona_horaria: str = "America/Merida"
 
+    # Límite de intentos de login (por correo + IP)
+    login_max_fallos: int = 5
+    login_ventana_min: int = 15
+    login_bloqueo_min: int = 15
+    # Solo detrás de un proxy propio de confianza (Caddy, Nginx): lee la IP real de X-Forwarded-For
+    trust_proxy_headers: bool = False
+
     @model_validator(mode="after")
     def _validate_prod_secrets(self) -> "Settings":
         if self.app_env != "dev":
@@ -48,6 +55,12 @@ class Settings(BaseSettings):
                 raise ValueError("En staging/prod debes definir AES_KEY_B64 distinta al valor dev.")
             if self.hmac_pepper_b64 == _DEV_PEPPER_DEFAULT:
                 raise ValueError("En staging/prod debes definir HMAC_PEPPER_B64 distinta al valor dev.")
+        if self.app_env != "dev":
+            for nombre, url in (("DB_CAMPANA_URL", self.db_campana_url), ("DB_GOBIERNO_URL", self.db_gobierno_url)):
+                if "vot_dev_pass" in url or "localhost" in url.split("@")[-1].split("/")[0]:
+                    raise ValueError(f"En staging/prod {nombre} no puede usar la contraseña ni el host de desarrollo.")
+            if any("localhost" in o or "127.0.0.1" in o for o in self.cors_origins):
+                raise ValueError("En staging/prod CORS_ORIGINS no puede incluir localhost; define solo el dominio real.")
         if len(base64.b64decode(self.aes_key_b64)) != 32:
             raise ValueError("AES_KEY_B64 debe decodificar exactamente 32 bytes (AES-256).")
         if len(base64.b64decode(self.hmac_pepper_b64)) < 16:

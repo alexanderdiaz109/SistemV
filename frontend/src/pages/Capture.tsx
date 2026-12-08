@@ -156,6 +156,7 @@ export default function Capture() {
   return (
     <>
       <p style={{ marginBottom: 12, textAlign: 'center' }}><Link to="/eventos" style={{ textDecoration: 'none' }}><ArrowLeft size={14} style={{ verticalAlign: -2 }} /> Volver a eventos</Link></p>
+      <div className="capture-grid">
       <div className="phone">
         <div className="phone-h">
           <span className="t">{evento.nombre}</span>
@@ -215,6 +216,7 @@ export default function Capture() {
             </div>
           ))}
         </div>
+      </div>
       </div>
     </>
   )

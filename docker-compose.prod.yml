@@ -1,0 +1,92 @@
+# Despliegue para pruebas con datos ficticios y, después, para servidor propio.
+# Uso (desde la carpeta del proyecto, con el archivo .env ya generado):
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile tunel up -d     # + túnel con HTTPS
+# Las variables obligatorias hacen fallar el arranque si faltan: no hay valores por defecto inseguros.
+name: sistemv
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: postgres
+      VOT_APP_PASSWORD: ${VOT_APP_PASSWORD:?Falta VOT_APP_PASSWORD en .env}
+      SEED_DEV: ${SEED_DEV:-false}
+    # Sin "ports": la base solo se alcanza desde la red interna de Docker.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema:/schema:ro
+      - ./db/seed_dev.sql:/seed_dev.sql:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vot_campana && pg_isready -U postgres -d vot_gobierno"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [interna]
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: prod
+      DB_CAMPANA_URL: postgresql://vot_app:${VOT_APP_PASSWORD}@postgres:5432/vot_campana
+      DB_GOBIERNO_URL: postgresql://vot_app:${VOT_APP_PASSWORD}@postgres:5432/vot_gobierno
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en .env}
+      AES_KEY_B64: ${AES_KEY_B64:?Falta AES_KEY_B64 en .env}
+      HMAC_PEPPER_B64: ${HMAC_PEPPER_B64:?Falta HMAC_PEPPER_B64 en .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Falta CORS_ORIGINS en .env}
+      # Detrás de Caddy: la IP real del visitante llega en X-Forwarded-For.
+      TRUST_PROXY_HEADERS: "true"
+    # Sin "ports": solo Caddy (contenedor "web") habla con el backend.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks: [interna]
+
+  web:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      # ":80" = HTTP simple (túnel). Con un dominio real, Caddy consigue el certificado HTTPS solo.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      # Por defecto solo escucha en tu equipo. En un servidor: WEB_BIND=0.0.0.0, puertos 80 y 443.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_HTTP_PORT:-8080}:80"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [interna]
+
+  # Túnel opcional con HTTPS y una dirección pública temporal (https://algo.trycloudflare.com).
+  # Solo para pruebas con datos ficticios: mientras esté encendido, cualquiera con la dirección ve el login.
+  tunel:
+    profiles: ["tunel"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://web:80
+    depends_on: [web]
+    networks: [interna]
+
+networks:
+  interna:
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

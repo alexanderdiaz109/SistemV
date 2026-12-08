@@ -1,0 +1,50 @@
+# Caddy: sirve el frontend compilado y reenvía /api al backend.
+#   SITE_ADDRESS=:80            -> HTTP simple (detrás del túnel de Cloudflare, que ya pone el HTTPS)
+#   SITE_ADDRESS=app.tudominio.mx -> Caddy obtiene y renueva el certificado solo (HTTPS real)
+{
+	# Detrás de un proxy propio (el túnel, o Caddy mismo) la IP real llega en estas cabeceras.
+	# Solo se confía en ellas si la conexión viene de una red privada (el contenedor del túnel).
+	servers {
+		trusted_proxies static private_ranges
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		# La cámara es necesaria para escanear la credencial; la ubicación no se usa.
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	# La API nunca debe quedar en caché del navegador ni de un intermediario.
+	handle /api/* {
+		header Cache-Control "no-store"
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	handle /health {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		root * /srv
+		# Estos dos deben revalidarse siempre para que las actualizaciones lleguen a los teléfonos.
+		@revalidar path / /index.html /sw.js /manifest.webmanifest
+		header @revalidar Cache-Control "no-cache"
+		# Los archivos con hash en el nombre no cambian nunca.
+		@hash path /assets/*
+		header @hash Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}

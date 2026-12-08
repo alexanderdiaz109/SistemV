@@ -68,6 +68,7 @@ export default function Events() {
       {dias.map(d => (
         <section key={d}>
           <h2 className="agenda-day">{d === hoyISO() ? <>Hoy<span className="muted" style={{ fontWeight: 500 }}> · {fechaLarga(d)}</span></> : fechaLarga(d)}</h2>
+          <div className="ev-grid">
           {lista.filter(e => e.fecha === d).map(e => {
             const cancelado = Boolean(e.canceladoEn)
             const ok = !cancelado && puedeCapturar(e)
@@ -117,6 +118,7 @@ export default function Events() {
               </article>
             )
           })}
+          </div>
         </section>
       ))}
 
