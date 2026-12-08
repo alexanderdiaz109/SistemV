@@ -58,8 +58,8 @@ Estado: [ ] pendiente · [~] en curso · [x] hecho
 - [ ] **Cargar el catálogo oficial de secciones** (CSV del INE) y la cartografía (polígonos). Mientras falte, las secciones hay que darlas de alta una por una.
 - [ ] Decidir con Jorge: ¿se permite que el sistema dé de alta una sección desconocida al capturar, o solo el administrador? (hoy: solo el administrador por herramienta).
 - [x] Ajuste de tamaños para celular (tipografía, tarjetas, tablas con desplazamiento lateral).
-- [x] `docker-compose.prod.yml`, Caddy (HTTPS, cabeceras de seguridad, CSP), túnel opcional, `scripts/generar_env.py`, `scripts/admin_tools.py` y `docs/DESPLIEGUE.md` (2026-12-08). Probado: Caddy + API + navegador sin violaciones de CSP, mensajes de bloqueo y cambio de claves. **No probado aquí:** la construcción de las imágenes en Docker y el túnel (el entorno de desarrollo no tiene Docker); es lo primero que hay que correr.
-- [ ] Probar en un celular real con el túnel: cámara, instalación de la PWA, captura sin conexión.
+- [x] `docker-compose.prod.yml`, Caddy (HTTPS, cabeceras de seguridad, CSP), túnel opcional, `scripts/generar_env.py`, `scripts/admin_tools.py` y `docs/DESPLIEGUE.md` (2026-12-08). Probado: Caddy + API + navegador sin violaciones de CSP, mensajes de bloqueo y cambio de claves. Construcción en Docker, arranque en prod y túnel probados por Alexander el 2026-12-08.
+- [ ] Probar en un celular real con el túnel: cámara, instalación de la PWA, captura sin conexión (plan en `docs/PENDIENTES_Y_PRUEBAS.md`).
 - [ ] Respaldos automáticos y prueba de restauración.
 
 ## Pendientes de datos
