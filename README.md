@@ -55,14 +55,16 @@ Además se agregaron:
 | [`backend/app/auth.py`](backend/app/auth.py) | `argon2-cffi` + `PyJWT` | Hashing/verificación **Argon2id**, generación/validación de JWT (`access_token` + `refresh_token`) y dependencias `get_current_user` / `require_permiso`. |
 | [`backend/app/schemas.py`](backend/app/schemas.py) | Pydantic v2 | Contratos de entrada/salida y validaciones de formato en API. |
 | [`backend/app/routers/`](backend/app/routers/) | FastAPI `APIRouter` | Endpoints completos de `auth`, `eventos`, `personas`, `mapa`, `panel`, `usuarios` y `sync`. |
-| [`backend/tests/`](backend/tests/) | `pytest` + `TestClient` | 9 pruebas unitarias y de rutas (cifrado, validadores, mapeo SQLSTATE, login, RBAC de capturista, cifrado antes de tocar SQL y aislamiento con `SAVEPOINT` en `/sync`). |
+| [`backend/app/importar_datos.py`](backend/app/importar_datos.py) | `psycopg` | Importador CLI de cartografía INE (GeoJSON) y resultados electorales IEPAC/INE (CSV) para `campana`, `gobierno` o ambas. |
+| [`backend/alembic/`](backend/alembic/) | Alembic | Migraciones versionadas por espacio (`alembic -x workspace=campana upgrade head`). |
+| [`backend/tests/`](backend/tests/) | `pytest` + `TestClient` | Pruebas unitarias, de rutas, importador y suite de integración contra Postgres real (`TEST_POSTGRES=1`). |
 
 **Endpoints implementados (`/api/v1`):**
 - **Auth:** `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /yo`.
-- **Eventos y captura:** `GET /eventos`, `GET /eventos/{id}`, `POST /eventos`, `PATCH /eventos/{id}`, `GET /eventos/{id}/asistencias`, `POST /eventos/{id}/asistencias`.
+- **Eventos y captura:** `GET /eventos`, `GET /eventos/{id}`, `POST /eventos`, `PATCH /eventos/{id}`, `GET /eventos/{id}/asistencias`, `POST /eventos/{id}/asistencias` (registra visita en `ops.visitas_seccion` si el evento tiene sección).
 - **Sincronización offline:** `POST /sync` (lotes con `SAVEPOINT` por operación para no perder todo el lote si un registro falla).
 - **Personas y etiquetas:** `GET /personas`, `GET /personas/{id}`, `PUT /personas/{id}/etiqueta`, `DELETE /personas/{id}` (cancelación/anonimización ARCO).
-- **Mapa y secciones:** `GET /secciones`, `GET /secciones/{numero}`, `GET /mapa/geojson`.
+- **Mapa y secciones:** `GET /secciones`, `GET /secciones/{numero}`, `POST /secciones/{numero}/visita`, `GET /mapa/geojson`.
 - **Panel y alertas:** `GET /panel/resumen`, `GET /panel/serie?dias=14`, `GET /alertas`, `POST /alertas/{id}/atender`.
 - **Usuarios y dispositivos:** `GET /usuarios`, `POST /usuarios`, `PATCH /usuarios/{id}`, `GET /dispositivos`, `POST /dispositivos`, `DELETE /dispositivos/{id}`.
 
@@ -77,7 +79,8 @@ Se reemplazó la simulación en memoria por conexión real a FastAPI manteniendo
 - [`frontend/src/services/session.tsx`](frontend/src/services/session.tsx) y [`frontend/src/pages/Login.tsx`](frontend/src/pages/Login.tsx): autenticación real por espacio (`Campaña` o `Gobierno`), restauración de sesión con `/api/v1/yo` y cierre de sesión con revocación en servidor.
 - [`frontend/src/services/api.ts`](frontend/src/services/api.ts): adaptador completo contra `/api/v1/*` (eventos, asistencias, `/sync`, personas, etiquetas, secciones, alertas, serie diaria y usuarios).
 - [`frontend/src/components/Layout.tsx`](frontend/src/components/Layout.tsx): muestra usuario y rol autenticados, indicador del espacio aislado activo y botón de cerrar sesión.
-- [`frontend/src/pages/Capture.tsx`](frontend/src/pages/Capture.tsx): genera `opId` (UUID) y `capturadoEn` al momento de la captura (no al sincronizar) y envía cola pendiente a `POST /api/v1/sync`.
+- [`frontend/src/pages/Capture.tsx`](frontend/src/pages/Capture.tsx) y [`offlineQueue.ts`](frontend/src/services/offlineQueue.ts): PWA (`manifest.webmanifest` + `sw.js`) y cola offline persistente en **IndexedDB cifrado con AES-256-GCM** (llave no extraíble en Web Crypto; se limpia al cerrar sesión) que sincroniza contra `POST /api/v1/sync`.
+- [`frontend/src/pages/MapPage.tsx`](frontend/src/pages/MapPage.tsx): dibuja polígonos GeoJSON, oculta conteos `< 5` y permite marcar visitas de recorrido (`POST /secciones/{numero}/visita`).
 - [`frontend/src/pages/People.tsx`](frontend/src/pages/People.tsx): usa la puntuación calculada en PostgreSQL (`ops.v_afinidad_persona`), consulta el detalle real de eventos por persona (`GET /personas/{id}`) y añade el campo obligatorio **Base legal** al etiquetar.
 - [`frontend/src/pages/Users.tsx`](frontend/src/pages/Users.tsx): agrega modal de alta (`+ Nuevo usuario`) y botón para activar/desactivar cuentas.
 
@@ -280,27 +283,22 @@ npm run build
 
 ## 6. Qué falta
 
-### Prioridad alta (para validar todo en vivo y operar con datos reales)
-1. **Pruebas punta a punta contra PostgreSQL real:** correr `docker compose up --build -d` y verificar en vivo login, creación de eventos, captura en eventos de hoy, rechazo de duplicados (`409`), alerta automática al registrar persona `contraria`, y aislamiento real entre `vot_campana` y `vot_gobierno`.
-2. **Carga de cartografía y resultados históricos reales de Yucatán:** reemplazar las 13 secciones de muestra de [`db/seed_dev.sql`](db/seed_dev.sql) por los 106 municipios, distritos federales/locales y todas las secciones del INE (`geo.*`), más los resultados reales del IEPAC/INE (`electoral.*` + `REFRESH MATERIALIZED VIEW electoral.mv_ganador_seccion`).
+### Prioridad alta (para operar con datos reales)
+1. **Ejecutar pruebas contra PostgreSQL real:** con Docker Desktop abierto (`docker compose up --build -d`), correr `TEST_POSTGRES=1` en `backend/` para ejecutar [`test_postgres_integration.py`](backend/tests/test_postgres_integration.py).
+2. **Cargar cartografía y resultados históricos reales de Yucatán:** ejecutar [`importar_datos.py`](backend/app/importar_datos.py) con el GeoJSON oficial del INE y el CSV del IEPAC/INE para reemplazar las 13 secciones de muestra.
 
-### Prioridad media (experiencia en campo)
-3. **PWA y cola offline persistente en IndexedDB cifrado:** hoy [`Capture.tsx`](frontend/src/pages/Capture.tsx) guarda la cola sin conexión en memoria (`useRef`); si se recarga o cierra la app sin internet se pierde. Falta Service Worker + IndexedDB cifrado con llave de sesión y limpieza automática al sincronizar.
-4. **OCR real de credencial INE:** el botón *"Leer datos (demo)"* en [`Capture.tsx`](frontend/src/pages/Capture.tsx) rellena datos sintéticos; falta integrar lectura OCR/QR (idealmente en el dispositivo para que la imagen no salga del teléfono).
-
-*(Ya implementados en UI y backend: edición/cancelación de eventos + selector de sección en [`Events.tsx`](frontend/src/pages/Events.tsx), botón atender alertas en [`Dashboard.tsx`](frontend/src/pages/Dashboard.tsx), cancelación ARCO en [`People.tsx`](frontend/src/pages/People.tsx), alta/revocación de dispositivos en [`Users.tsx`](frontend/src/pages/Users.tsx), polígonos GeoJSON y ocultación de conteos `< 5` en [`MapPage.tsx`](frontend/src/pages/MapPage.tsx).)*
+### Prioridad media (lectura de credencial)
+3. **OCR real de credencial INE:** el botón *"Leer datos (demo)"* en [`Capture.tsx`](frontend/src/pages/Capture.tsx) rellena datos sintéticos; falta integrar lectura OCR/QR (idealmente en el dispositivo para que la imagen no salga del teléfono).
 
 ### Prioridad producción, legal y fases posteriores
-6. **Seguridad de producción:**
-   - **MFA** (TOTP) obligatorio para `admin` y `coordinador`.
+4. **Seguridad de producción:**
+   - **MFA** (TOTP) obligatorio para `admin` y `coordinador` y cambio de contraseña propio.
    - **KMS real** (AWS KMS / GCP KMS / Vault) para `AES_KEY_B64` y `HMAC_PEPPER_B64` + TLS/HTTPS obligatorio.
-   - **Migraciones versionadas** (ej. Alembic) para cambios futuros al esquema SQL sin recrear la BD.
    - **Proveedor de teselas con licencia** (`VITE_TILES_URL` en `frontend/.env`), ya que OpenStreetMap directo es solo para desarrollo.
-   - **Pruebas automatizadas de integración** contra Postgres real (aislamiento entre dos organizaciones y pruebas de RLS por rol).
-7. **Validación legal y catálogos oficiales:**
+5. **Validación legal y catálogos oficiales:**
    - Texto aprobado del aviso de privacidad en `app.avisos_privacidad` y bases legales de etiquetado con el abogado electoral.
    - Catálogo oficial de partidos/coaliciones (hoy `A`, `B`, `C`) y plazos de retención/cierre de campaña.
-8. **Fases futuras ([`docs/DOCUMENTACION.md`](docs/DOCUMENTACION.md) §§12–13):**
+6. **Fases futuras ([`docs/DOCUMENTACION.md`](docs/DOCUMENTACION.md) §§12–13):**
    - Servicio **solo lectura y aislado** para consulta puntual del padrón electoral (con bitácora y límites de tasa).
    - Módulo de **IA** conectado únicamente con el rol `vot_lectura` (solo vistas agregadas, sin datos personales).
 
@@ -308,10 +306,10 @@ npm run build
 
 ## 7. Qué sigue (orden recomendado de trabajo)
 
-1. **Levantar Docker y probar punta a punta** (`docker compose up --build -d` + `npm run dev` en `frontend/`), validando login, creación/edición de eventos, captura, alertas, ARCO y dispositivos.
-2. **Conseguir e importar el GeoJSON/Shapefile del INE de Yucatán y resultados IEPAC/INE** a `geo.*` y `electoral.*`.
-3. **Implementar PWA + IndexedDB cifrado + OCR de INE** para trabajo real en campo sin señal.
-4. **Endurecimiento previo a producción** (Alembic, KMS, MFA, pruebas de integración con Postgres, revisión legal del aviso de privacidad y despliegue con HTTPS).
+1. **Correr pruebas reales en Docker** (`docker compose up --build -d` y `$env:TEST_POSTGRES="1"; .\.venv\Scripts\pytest.exe -v`).
+2. **Importar el GeoJSON oficial de Yucatán e históricos del IEPAC/INE** con `python -m app.importar_datos`.
+3. **Integrar lectura real QR/OCR del INE** en [`Capture.tsx`](frontend/src/pages/Capture.tsx).
+4. **Endurecimiento previo a producción** (KMS, MFA, revisión legal del aviso de privacidad y despliegue con HTTPS).
 
 ---
 

@@ -303,6 +303,13 @@ export const api = {
     return apiFetch<MapaGeoJSON>(`/mapa/geojson?capa=${capa}`)
   },
 
+  async marcarVisitaSeccion(numero: number, fuente: 'recorrido' | 'manual' = 'recorrido'): Promise<void> {
+    await apiFetch(`/secciones/${numero}/visita`, {
+      method: 'POST',
+      body: JSON.stringify({ fuente }),
+    })
+  },
+
   async listarAlertas(ws: Workspace): Promise<Alerta[]> {
     const rows = await apiFetch<ApiAlerta[]>('/alertas')
     return rows.map(a => ({

@@ -205,6 +205,18 @@ class SeccionResumenOut(BaseModel):
     margen: float | None = None
 
 
+class VisitaSeccionCreate(BaseModel):
+    fecha: date | None = None
+    fuente: Literal["recorrido", "manual"] = "recorrido"
+
+
+class VisitaSeccionOut(BaseModel):
+    id: UUID
+    seccion: int
+    fecha: date
+    fuente: str
+
+
 # ───────── Panel y Alertas ─────────
 class AlertaOut(BaseModel):
     id: UUID

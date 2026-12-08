@@ -25,5 +25,20 @@ cd backend
 
 ```bash
 cd backend
-.venv\Scripts\pytest
+.venv\Scripts\pytest.exe -v
+
+# Pruebas de integración reales contra PostgreSQL (con Docker levantado)
+$env:TEST_POSTGRES="1"; .venv\Scripts\pytest.exe -v
+```
+
+## Migraciones (Alembic) e importador de datos
+
+```bash
+cd backend
+# Aplicar migraciones a cada base aislada
+.venv\Scripts\alembic.exe -x workspace=campana upgrade head
+.venv\Scripts\alembic.exe -x workspace=gobierno upgrade head
+
+# Importar secciones INE (GeoJSON) y resultados IEPAC/INE (CSV)
+.venv\Scripts\python.exe -m app.importar_datos --workspace ambas --secciones secciones.geojson --resultados resultados.csv
 ```

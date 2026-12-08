@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Role, Workspace } from '../types'
 import { vizTheme, type Modo, type VizTheme } from '../theme'
 import { apiFetch, loadTokens, saveTokens, setUnauthorizedHandler } from './http'
+import { limpiarColaOffline } from './offlineQueue'
 
 export type Permiso = 'dashboard' | 'eventos:crear' | 'eventos:capturar' | 'mapa' | 'personas' | 'usuarios' | 'etiquetar'
 
@@ -110,6 +111,7 @@ export function SesionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const tok = loadTokens()
     saveTokens(null)
+    await limpiarColaOffline()
     setYo(null)
     if (tok) {
       try {

@@ -34,6 +34,7 @@ async def sincronizar_lote(
                     body=item.registro,
                     cipher=cipher,
                     settings=settings,
+                    usuario_id=user.usuario_id,
                 )
                 await cur.execute(f"RELEASE SAVEPOINT {sp}")
                 resultados.append(SyncItemResult(op_id=item.registro.op_id, ok=True, asistencia_id=asist_id))

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, Wand2, WifiOff } from 'lucide-react'
 import { api } from '../services/api'
@@ -6,10 +6,10 @@ import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
 import { puedeCapturar } from '../services/scoring'
 import { enmascara, normaliza, validaClaveElector, validaCurp, validaSeccion, validaVigencia } from '../services/validators'
+import { contarOffline, eliminarOffline, encolarOffline, listarOffline, type AsistentePendiente } from '../services/offlineQueue'
 import { Avatar, ValorMark, Vacio } from '../components/ui'
-import type { Asistente } from '../types'
 
-type Borrador = Omit<Asistente, 'id' | 'registradoEn'>
+type Borrador = Omit<AsistentePendiente, 'opId' | 'capturadoEn'>
 const vacio = (eventoId: string, por: string): Borrador => ({ eventoId, nombre: '', claveElector: '', curp: '', seccion: 0, vigencia: 0, consentimiento: false, registradoPor: por })
 
 function Marco({ lado, url, onFile, onRepetir }: { lado: 'frente' | 'reverso'; url: string | null; onFile: (f: File) => void; onRepetir: () => void }) {
@@ -33,7 +33,7 @@ function Marco({ lado, url, onFile, onRepetir }: { lado: 'frente' | 'reverso'; u
 
 export default function Capture() {
   const { id = '' } = useParams()
-  const { usuario } = useSesion()
+  const { usuario, workspace } = useSesion()
   const { data: evento, loading } = useAsync(() => api.obtenerEvento(id), [id])
   const { data: registrados, recargar } = useAsync(() => api.listarAsistentes(id), [id])
 
@@ -44,22 +44,37 @@ export default function Capture() {
   const [errores, setErrores] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'bad'; texto: string } | null>(null)
   const [enLinea, setEnLinea] = useState(navigator.onLine)
-  // Cola en memoria. TODO fase PWA: IndexedDB cifrado; nunca localStorage con datos personales.
-  const cola = useRef<Borrador[]>([])
   const [pendientes, setPendientes] = useState(0)
 
-  useEffect(() => {
-    const on = () => setEnLinea(true), off = () => setEnLinea(false)
-    window.addEventListener('online', on); window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [])
+  const sincronizarPendientes = useCallback(async () => {
+    const lote = await listarOffline(workspace)
+    setPendientes(lote.length)
+    if (!navigator.onLine || lote.length === 0) return
+    try {
+      const resultados = await api.sincronizarAsistentes(lote)
+      const resueltos = resultados
+        .filter(r => r.ok || r.codigo_error === 'duplicado')
+        .map(r => r.op_id)
+      await eliminarOffline(resueltos)
+      const restantes = await contarOffline(workspace)
+      setPendientes(restantes)
+      if (resueltos.length > 0) recargar()
+    } catch {
+      /* sigue sin conexión o sesión expirada: conserva cola cifrada */
+    }
+  }, [workspace, recargar])
 
   useEffect(() => {
-    if (!enLinea || cola.current.length === 0) return
-    const lote = cola.current.splice(0)
-    setPendientes(0)
-    api.sincronizarAsistentes(lote).then(() => recargar()).catch(() => undefined)
-  }, [enLinea, recargar])
+    const on = () => { setEnLinea(true); void sincronizarPendientes() }
+    const off = () => setEnLinea(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    void sincronizarPendientes()
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [sincronizarPendientes])
 
   useEffect(() => () => { if (frente) URL.revokeObjectURL(frente); if (reverso) URL.revokeObjectURL(reverso) }, [frente, reverso])
 
@@ -101,7 +116,7 @@ export default function Capture() {
   const guardar = async () => {
     setMsg(null)
     if (!valida()) return
-    const payload: Borrador = {
+    const payload: AsistentePendiente = {
       ...b,
       nombre: b.nombre.trim().toUpperCase(),
       claveElector: normaliza(b.claveElector),
@@ -114,12 +129,23 @@ export default function Capture() {
     }
     try {
       if (!enLinea) {
-        cola.current.push(payload); setPendientes(cola.current.length)
-        setMsg({ tipo: 'ok', texto: 'Sin conexión: quedó en la cola y se enviará al reconectar.' })
+        await encolarOffline(workspace, payload)
+        setPendientes(await contarOffline(workspace))
+        setMsg({ tipo: 'ok', texto: 'Sin conexión: guardado cifrado en el dispositivo para enviarlo al reconectar.' })
       } else {
-        await api.registrarAsistente(payload)
-        setMsg({ tipo: 'ok', texto: 'Asistente registrado.' })
-        recargar()
+        try {
+          await api.registrarAsistente(payload)
+          setMsg({ tipo: 'ok', texto: 'Asistente registrado.' })
+          recargar()
+        } catch (err) {
+          if (!navigator.onLine || (err instanceof TypeError && err.message.toLowerCase().includes('fetch'))) {
+            await encolarOffline(workspace, payload)
+            setPendientes(await contarOffline(workspace))
+            setMsg({ tipo: 'ok', texto: 'Sin red: guardado cifrado en el dispositivo para enviarlo al reconectar.' })
+          } else {
+            throw err
+          }
+        }
       }
       setFrente(null); setReverso(null); setB(vacio(id, usuario)); setErrores({}); setPaso(0)
     } catch (e) { setMsg({ tipo: 'bad', texto: (e as Error).message }) }

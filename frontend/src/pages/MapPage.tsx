@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react'
 import { CircleMarker, GeoJSON, MapContainer, TileLayer, Tooltip, useMap } from 'react-leaflet'
+import { CheckCircle2 } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
-import { conteoPrivado, num } from '../services/format'
+import { conteoPrivado } from '../services/format'
 import { Panel, Seg } from '../components/ui'
 import type { MapaFeature, Partido, Seccion } from '../types'
 
@@ -20,13 +21,25 @@ function VuelaA({ s }: { s: Seccion | null }) {
 }
 
 export default function MapPage() {
-  const { viz } = useSesion()
-  const { data: secciones } = useAsync(() => api.listarSecciones(), [])
+  const { viz, can } = useSesion()
+  const { data: secciones, recargar: recargarSecciones } = useAsync(() => api.listarSecciones(), [])
   const [modo, setModo] = useState<Modo>('asistencia')
   const capaApi = modo === 'asistencia' ? 'asistentes' : modo === 'historico' ? 'margen' : 'cobertura'
-  const { data: geojson } = useAsync(() => api.obtenerMapaGeojson(capaApi), [capaApi])
+  const { data: geojson, recargar: recargarGeojson } = useAsync(() => api.obtenerMapaGeojson(capaApi), [capaApi])
   const [municipio, setMunicipio] = useState('todos')
   const [selId, setSelId] = useState<number | null>(null)
+  const [marcandoVisita, setMarcandoVisita] = useState(false)
+
+  const marcarVisita = async (numero: number) => {
+    setMarcandoVisita(true)
+    try {
+      await api.marcarVisitaSeccion(numero, 'recorrido')
+      recargarSecciones()
+      recargarGeojson()
+    } finally {
+      setMarcandoVisita(false)
+    }
+  }
 
   const municipios = useMemo(() => [...new Set((secciones ?? []).map(s => s.municipio))].sort(), [secciones])
   const visibles = useMemo(() => (secciones ?? []).filter(s => municipio === 'todos' || s.municipio === municipio), [secciones, municipio])
@@ -153,6 +166,17 @@ export default function MapPage() {
                 <div><small>Resultado anterior</small><div style={{ fontWeight: 600 }}><span style={{ color: 'var(--muted)' }}>●</span> Partido {sel.historico}, +{sel.margen} pts</div></div>
               </div>
               <p className="sub" style={{ marginTop: 10 }}>{sel.visitada ? 'El candidato ya visitó esta sección.' : 'Todavía sin visita del candidato.'}</p>
+              {!sel.visitada && can('eventos:crear') && (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  style={{ marginTop: 10 }}
+                  disabled={marcandoVisita}
+                  onClick={() => void marcarVisita(sel.id)}
+                >
+                  <CheckCircle2 size={15} />{marcandoVisita ? 'Guardando…' : 'Marcar como visitada (recorrido)'}
+                </button>
+              )}
             </Panel>
           )}
 

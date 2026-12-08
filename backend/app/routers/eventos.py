@@ -74,6 +74,23 @@ async def _resolver_ubicacion(
     return resolved_muni, resolved_sec
 
 
+async def _registrar_visita_evento(cur: psycopg.AsyncCursor, evento_id: UUID, usuario_id: str) -> None:
+    """Registra la visita a la sección del evento en ops.visitas_seccion si ya es el día del evento."""
+    await cur.execute(
+        """
+        INSERT INTO ops.visitas_seccion (organizacion_id, seccion_id, fecha, evento_id, fuente, registrada_por)
+        SELECT organizacion_id, seccion_id, fecha, id, 'evento', %s
+        FROM ops.eventos
+        WHERE id = %s
+          AND seccion_id IS NOT NULL
+          AND cancelado_en IS NULL
+          AND fecha <= app.hoy_local()
+        ON CONFLICT (organizacion_id, seccion_id, fecha) DO NOTHING
+        """,
+        (usuario_id, evento_id),
+    )
+
+
 async def _fetch_evento_out(cur: psycopg.AsyncCursor, evento_id: UUID) -> EventoOut | None:
     await cur.execute(f"{_EVENTO_SELECT} WHERE e.id = %s", (evento_id,))
     row = await cur.fetchone()
@@ -87,6 +104,7 @@ async def registrar_asistencia_en_cursor(
     body: AsistenciaCreate,
     cipher: CipherService,
     settings: Settings,
+    usuario_id: str | None = None,
 ) -> UUID:
     """Helper compartido entre POST /eventos/{id}/asistencias y POST /sync."""
     clave_norm = body.clave_elector
@@ -126,6 +144,8 @@ async def registrar_asistencia_en_cursor(
         ),
     )
     row = await cur.fetchone()
+    if usuario_id is not None:
+        await _registrar_visita_evento(cur, evento_id, usuario_id)
     return row["asistencia_id"]
 
 
@@ -217,6 +237,7 @@ async def crear_evento(
                 ),
             )
             inserted = await cur.fetchone()
+            await _registrar_visita_evento(cur, inserted["id"], user.usuario_id)
             evento = await _fetch_evento_out(cur, inserted["id"])
             assert evento is not None
             return evento
@@ -299,6 +320,7 @@ async def actualizar_evento(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={"codigo": "no_encontrado", "mensaje": "El evento no existe."},
                 )
+            await _registrar_visita_evento(cur, evento_id, user.usuario_id)
             evento = await _fetch_evento_out(cur, evento_id)
             assert evento is not None
             return evento
@@ -333,7 +355,7 @@ async def registrar_asistencia_evento(
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
             asist_id = await registrar_asistencia_en_cursor(
-                cur, evento_id=evento_id, body=body, cipher=cipher, settings=settings
+                cur, evento_id=evento_id, body=body, cipher=cipher, settings=settings, usuario_id=user.usuario_id
             )
             return AsistenciaCreateResponse(asistencia_id=asist_id)
     except psycopg.Error as exc:

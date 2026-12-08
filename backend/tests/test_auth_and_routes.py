@@ -49,6 +49,10 @@ class _FakeCursor:
             self._next_row = self._state.get("alerta_atendida")
         elif s.startswith("SELECT r.numero"):
             self._next_rows = self._state.get("geojson_rows", [])
+        elif s.startswith("SELECT id FROM geo.secciones WHERE numero"):
+            self._next_row = {"id": 10}
+        elif s.startswith("INSERT INTO ops.visitas_seccion") and "RETURNING" in s:
+            self._next_row = {"id": self._state["visita_id"], "fecha": "2026-12-07", "fuente": "recorrido"}
         else:
             self._next_row = None
             self._next_rows = []
@@ -298,6 +302,7 @@ def test_admin_eventos_dispositivos_arco_alertas_y_geojson() -> None:
         "calls": [],
         "workspaces": [],
         "evento_id": ev_id,
+        "visita_id": uuid4(),
         "evento": ev_row,
         "dispositivos": [disp_row],
         "dispositivo_creado": {k: v for k, v in disp_row.items() if k != "usuario_nombre"},
@@ -381,3 +386,11 @@ def test_admin_eventos_dispositivos_arco_alertas_y_geojson() -> None:
         assert r_geo.status_code == 200
         assert r_geo.json()["type"] == "FeatureCollection"
         assert r_geo.json()["features"][0]["geometry"]["type"] == "Polygon"
+
+        r_visita = client.post("/api/v1/secciones/101/visita", headers=headers, json={"fuente": "recorrido"})
+        assert r_visita.status_code == 201
+        assert r_visita.json()["seccion"] == 101
+        assert r_visita.json()["fuente"] == "recorrido"
+
+        visita_calls = [c for c in state["calls"] if c[0].startswith("INSERT INTO ops.visitas_seccion")]
+        assert len(visita_calls) >= 2  # automática en evento + manual en /visita

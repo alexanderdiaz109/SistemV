@@ -3,11 +3,11 @@ from __future__ import annotations
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from ..auth import SessionUser, get_db_manager, require_permiso
 from ..db import DatabaseManager, map_pg_error
-from ..schemas import SeccionResumenOut
+from ..schemas import SeccionResumenOut, VisitaSeccionCreate, VisitaSeccionOut
 
 router = APIRouter(tags=["mapa"])
 
@@ -122,5 +122,37 @@ async def mapa_geojson(
                 for r in rows
             ]
             return {"type": "FeatureCollection", "features": features}
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
+
+
+@router.post("/secciones/{numero}/visita", response_model=VisitaSeccionOut, status_code=status.HTTP_201_CREATED)
+async def registrar_visita_seccion(
+    numero: int,
+    body: VisitaSeccionCreate = Body(default_factory=VisitaSeccionCreate),
+    user: SessionUser = Depends(require_permiso("eventos:crear")),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> VisitaSeccionOut:
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute("SELECT id FROM geo.secciones WHERE numero = %s", (numero,))
+            sec = await cur.fetchone()
+            if sec is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"codigo": "no_encontrado", "mensaje": f"La sección {numero} no existe."},
+                )
+            await cur.execute(
+                """
+                INSERT INTO ops.visitas_seccion (organizacion_id, seccion_id, fecha, fuente, registrada_por)
+                VALUES (%s, %s, coalesce(%s, app.hoy_local()), %s, %s)
+                ON CONFLICT (organizacion_id, seccion_id, fecha)
+                  DO UPDATE SET fuente = EXCLUDED.fuente, registrada_por = EXCLUDED.registrada_por
+                RETURNING id, fecha, fuente
+                """,
+                (user.organizacion_id, sec["id"], body.fecha, body.fuente, user.usuario_id),
+            )
+            row = await cur.fetchone()
+            return VisitaSeccionOut(id=row["id"], seccion=numero, fecha=row["fecha"], fuente=row["fuente"])
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
