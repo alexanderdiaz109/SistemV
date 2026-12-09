@@ -53,6 +53,14 @@ class _FakeCursor:
             self._next_row = {"id": 10}
         elif s.startswith("INSERT INTO ops.visitas_seccion") and "RETURNING" in s:
             self._next_row = {"id": self._state["visita_id"], "fecha": "2026-12-07", "fuente": "recorrido"}
+        elif s.startswith("SELECT password_hash FROM app.autenticar_por_correo"):
+            self._next_row = {"password_hash": self._state["auth_user"]["password_hash"]}
+        elif s.startswith("SELECT clave, valor::float"):
+            self._next_rows = [{"clave": "afinidad_escala", "valor": 6.0}, {"clave": "zona_margen_pts", "valor": 10.0}]
+        elif s.startswith("SELECT valor::text AS clave"):
+            self._next_rows = [{"clave": "alto", "peso": 3.0}, {"clave": "medio", "peso": 2.0}, {"clave": "bajo", "peso": 1.0}]
+        elif s.startswith("SELECT id, ocurrido_en"):
+            self._next_rows = self._state.get("bitacora", [])
         else:
             self._next_row = None
             self._next_rows = []
@@ -394,3 +402,47 @@ def test_admin_eventos_dispositivos_arco_alertas_y_geojson() -> None:
 
         visita_calls = [c for c in state["calls"] if c[0].startswith("INSERT INTO ops.visitas_seccion")]
         assert len(visita_calls) >= 2  # automática en evento + manual en /visita
+
+        # Cambiar contraseña propia, configuración y bitácora
+        state["auth_user"] = {"password_hash": hash_password("Demo1234!")}
+        r_pw = client.post(
+            "/api/v1/auth/cambiar-password",
+            headers=headers,
+            json={"password_actual": "Demo1234!", "password_nueva": "NuevaClave123!"},
+        )
+        assert r_pw.status_code == 204
+
+        r_cfg_get = client.get("/api/v1/configuracion", headers=headers)
+        assert r_cfg_get.status_code == 200
+        assert r_cfg_get.json()["afinidad_escala"] == 6.0
+
+        r_cfg_put = client.put(
+            "/api/v1/configuracion",
+            headers=headers,
+            json={
+                "afinidad_escala": 8,
+                "zona_margen_pts": 12,
+                "zona_asistentes": 25,
+                "alerta_aforo_pct": 85,
+                "peso_alto": 4,
+                "peso_medio": 2,
+                "peso_bajo": 1,
+            },
+        )
+        assert r_cfg_put.status_code == 200
+        assert r_cfg_put.json()["zona_asistentes"] == 25
+
+        state["bitacora"] = [
+            {
+                "id": 1,
+                "ocurrido_en": now,
+                "usuario_id": user_id,
+                "rol": "admin",
+                "accion": "INSERT",
+                "tabla": "ops.eventos",
+                "registro_id": str(ev_id),
+            }
+        ]
+        r_aud = client.get("/api/v1/auditoria", headers=headers)
+        assert r_aud.status_code == 200
+        assert r_aud.json()[0]["tabla"] == "ops.eventos"

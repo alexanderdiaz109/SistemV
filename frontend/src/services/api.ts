@@ -2,6 +2,8 @@
 import type {
   Alerta,
   Asistente,
+  BitacoraItem,
+  Configuracion,
   Dispositivo,
   Etiqueta,
   EventValue,
@@ -378,5 +380,75 @@ export const api = {
 
   async revocarDispositivo(id: string): Promise<void> {
     await apiFetch<void>(`/dispositivos/${id}`, { method: 'DELETE' })
+  },
+
+  async cambiarMiPassword(passwordActual: string, passwordNueva: string): Promise<void> {
+    await apiFetch<void>('/auth/cambiar-password', {
+      method: 'POST',
+      body: JSON.stringify({ password_actual: passwordActual, password_nueva: passwordNueva }),
+    })
+  },
+
+  async obtenerConfiguracion(): Promise<Configuracion> {
+    const c = await apiFetch<{
+      afinidad_escala: number
+      zona_margen_pts: number
+      zona_asistentes: number
+      alerta_aforo_pct: number
+      peso_alto: number
+      peso_medio: number
+      peso_bajo: number
+    }>('/configuracion')
+    return {
+      afinidadEscala: c.afinidad_escala,
+      zonaMargenPts: c.zona_margen_pts,
+      zonaAsistentes: c.zona_asistentes,
+      alertaAforoPct: c.alerta_aforo_pct,
+      pesoAlto: c.peso_alto,
+      pesoMedio: c.peso_medio,
+      pesoBajo: c.peso_bajo,
+    }
+  },
+
+  async actualizarConfiguracion(c: Configuracion): Promise<Configuracion> {
+    await apiFetch('/configuracion', {
+      method: 'PUT',
+      body: JSON.stringify({
+        afinidad_escala: c.afinidadEscala,
+        zona_margen_pts: c.zonaMargenPts,
+        zona_asistentes: c.zonaAsistentes,
+        alerta_aforo_pct: c.alertaAforoPct,
+        peso_alto: c.pesoAlto,
+        peso_medio: c.pesoMedio,
+        peso_bajo: c.pesoBajo,
+      }),
+    })
+    return c
+  },
+
+  async listarAuditoria(filtros: { tabla?: string; accion?: string; limite?: number } = {}): Promise<BitacoraItem[]> {
+    const qs = new URLSearchParams()
+    if (filtros.tabla) qs.set('tabla', filtros.tabla)
+    if (filtros.accion) qs.set('accion', filtros.accion)
+    if (filtros.limite) qs.set('limite', String(filtros.limite))
+    const q = qs.toString()
+    const rows = await apiFetch<{
+      id: number
+      ocurrido_en: string
+      usuario_id: string | null
+      rol: string | null
+      accion: string
+      tabla: string
+      registro_id: string | null
+    }[]>(`/auditoria${q ? `?${q}` : ''}`)
+    return rows.map(r => ({
+      id: r.id,
+      ocurridoEn: r.ocurrido_en,
+      usuarioId: r.usuario_id,
+      rol: r.rol,
+      accion: r.accion,
+      tabla: r.tabla,
+      registroId: r.registro_id,
+    }))
   },
 }

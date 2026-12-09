@@ -122,3 +122,23 @@ export interface Dispositivo {
   ultimoUso: string | null
   revocadoEn: string | null
 }
+
+export interface Configuracion {
+  afinidadEscala: number
+  zonaMargenPts: number
+  zonaAsistentes: number
+  alertaAforoPct: number
+  pesoAlto: number
+  pesoMedio: number
+  pesoBajo: number
+}
+
+export interface BitacoraItem {
+  id: number
+  ocurridoEn: string
+  usuarioId: string | null
+  rol: string | null
+  accion: string
+  tabla: string
+  registroId: string | null
+}

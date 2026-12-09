@@ -17,7 +17,7 @@ from ..auth import (
 from ..config import Settings, get_settings
 from ..crypto import hash_refresh_token
 from ..db import DatabaseManager, map_pg_error
-from ..schemas import LoginRequest, LogoutRequest, RefreshRequest, TokenResponse, YoResponse
+from ..schemas import CambiarPasswordRequest, LoginRequest, LogoutRequest, RefreshRequest, TokenResponse, YoResponse
 
 router = APIRouter(tags=["auth"])
 
@@ -164,3 +164,28 @@ async def yo(user: SessionUser = Depends(get_current_user)) -> YoResponse:
         workspace=user.workspace,
         permisos=list(user.permisos),
     )
+
+
+@router.post("/auth/cambiar-password", status_code=status.HTTP_204_NO_CONTENT)
+async def cambiar_password(
+    body: CambiarPasswordRequest,
+    user: SessionUser = Depends(get_current_user),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> None:
+    if body.password_actual == body.password_nueva:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"codigo": "password_igual", "mensaje": "La contraseña nueva debe ser distinta a la actual."},
+        )
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute("SELECT password_hash FROM app.autenticar_por_correo(%s)", (user.correo,))
+            row = await cur.fetchone()
+            if row is None or not verify_password(body.password_actual, row["password_hash"]):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={"codigo": "password_actual_incorrecta", "mensaje": "La contraseña actual es incorrecta."},
+                )
+            await cur.execute("SELECT app.cambiar_mi_password(%s)", (hash_password(body.password_nueva),))
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc

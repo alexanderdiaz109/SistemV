@@ -281,3 +281,38 @@ class DispositivoOut(BaseModel):
     registrado_en: datetime
     ultimo_uso: datetime | None = None
     revocado_en: datetime | None = None
+
+
+class CambiarPasswordRequest(BaseModel):
+    password_actual: str = Field(..., min_length=1, max_length=256)
+    password_nueva: str = Field(..., min_length=8, max_length=256)
+
+
+class ConfiguracionOut(BaseModel):
+    afinidad_escala: float
+    zona_margen_pts: float
+    zona_asistentes: float
+    alerta_aforo_pct: float
+    peso_alto: float
+    peso_medio: float
+    peso_bajo: float
+
+
+class ConfiguracionUpdate(BaseModel):
+    afinidad_escala: float = Field(..., gt=0, le=100)
+    zona_margen_pts: float = Field(..., ge=0, le=100)
+    zona_asistentes: float = Field(..., ge=0, le=10000)
+    alerta_aforo_pct: float = Field(..., gt=0, le=100)
+    peso_alto: float = Field(..., gt=0, le=100)
+    peso_medio: float = Field(..., gt=0, le=100)
+    peso_bajo: float = Field(..., gt=0, le=100)
+
+
+class BitacoraItemOut(BaseModel):
+    id: int
+    ocurrido_en: datetime
+    usuario_id: UUID | None = None
+    rol: str | None = None
+    accion: str
+    tabla: str
+    registro_id: str | None = None

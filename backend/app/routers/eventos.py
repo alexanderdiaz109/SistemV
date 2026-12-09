@@ -91,6 +91,30 @@ async def _registrar_visita_evento(cur: psycopg.AsyncCursor, evento_id: UUID, us
     )
 
 
+async def _verificar_alerta_aforo(cur: psycopg.AsyncCursor, evento_id: UUID) -> None:
+    """Genera una alerta única 'aforo_cercano' cuando un evento alcanza el % configurado."""
+    await cur.execute(
+        """
+        INSERT INTO ops.alertas (organizacion_id, evento_id, tipo, nivel, mensaje)
+        SELECT e.organizacion_id,
+               e.id,
+               'aforo_cercano'::ops.tipo_alerta,
+               'info'::ops.nivel_alerta,
+               format('%s ya alcanzó el %s%% de su aforo (%s de %s).', e.nombre, round(v.pct_aforo), v.asistentes, v.aforo)
+        FROM ops.eventos e
+        JOIN ops.v_aforo_evento v ON v.evento_id = e.id
+        LEFT JOIN app.parametros p ON p.organizacion_id = e.organizacion_id AND p.clave = 'alerta_aforo_pct'
+        WHERE e.id = %s
+          AND v.pct_aforo >= coalesce(p.valor, 80)
+          AND NOT EXISTS (
+            SELECT 1 FROM ops.alertas a
+            WHERE a.evento_id = e.id AND a.tipo = 'aforo_cercano'
+          )
+        """,
+        (evento_id,),
+    )
+
+
 async def _fetch_evento_out(cur: psycopg.AsyncCursor, evento_id: UUID) -> EventoOut | None:
     await cur.execute(f"{_EVENTO_SELECT} WHERE e.id = %s", (evento_id,))
     row = await cur.fetchone()
@@ -146,6 +170,7 @@ async def registrar_asistencia_en_cursor(
     row = await cur.fetchone()
     if usuario_id is not None:
         await _registrar_visita_evento(cur, evento_id, usuario_id)
+    await _verificar_alerta_aforo(cur, evento_id)
     return row["asistencia_id"]
 
 

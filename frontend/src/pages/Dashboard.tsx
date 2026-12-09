@@ -31,6 +31,7 @@ export default function Dashboard() {
   const { data: secciones } = useAsync(() => api.listarSecciones(), [])
   const { data: alertas, recargar: recargarAlertas } = useAsync(() => api.listarAlertas(workspace), [workspace])
   const { data: serie } = useAsync(() => api.serieDiaria(workspace), [workspace])
+  const { data: config } = useAsync(() => api.obtenerConfiguracion(), [workspace])
 
   if (!eventos || !secciones || !conteo || !serie || !alertas) return <p className="muted">Cargando…</p>
 
@@ -60,7 +61,7 @@ export default function Dashboard() {
   }).sort((a, b) => a.valor / a.total - b.valor / b.total)
   const peor = munis[0]
 
-  const ZONA = { x: 10, y: 30 }
+  const ZONA = { x: config?.zonaMargenPts ?? 10, y: config?.zonaAsistentes ?? 30 }
   const enZona = secciones.filter(s => s.margen < ZONA.x && s.asistentes < ZONA.y)
   const alertasPendientes = alertas.filter(a => !a.atendidaEn)
 

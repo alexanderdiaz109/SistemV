@@ -1,5 +1,5 @@
-import { X } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { Eye, EyeOff, X } from 'lucide-react'
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import type { Etiqueta, EventStatus, EventValue } from '../types'
 import { NOMBRE_VALOR } from '../services/scoring'
 import { iniciales } from '../services/format'
@@ -104,3 +104,22 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
 export const Vacio = ({ titulo, children }: { titulo?: string; children?: ReactNode }) => (
   <div className="vacio">{titulo && <strong>{titulo}</strong>}{children}</div>
 )
+
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <span className="pw">
+      <input {...props} type={visible ? 'text' : 'password'} />
+      <button
+        type="button"
+        className="pw-toggle"
+        onClick={() => setVisible(v => !v)}
+        aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+        aria-pressed={visible}
+        title={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+      >
+        {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+      </button>
+    </span>
+  )
+}

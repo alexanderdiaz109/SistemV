@@ -5,24 +5,17 @@ Estado: [ ] pendiente · [~] en curso · [x] hecho
 
 ## Interfaz
 
-- [ ] **Login: mostrar/ocultar contraseña**
-  - Hoy: el campo solo muestra puntos.
-  - Esperado: botón de ojo dentro del campo para ver u ocultar la contraseña, accesible con teclado y con etiqueta ("Mostrar contraseña").
-  - Listo cuando: se alterna sin perder el texto ni el foco.
+- [x] **Login: mostrar/ocultar contraseña** (hecho 2026-12-08/09, extraído como `PasswordInput` reutilizable en Login, Usuarios y Cambio de contraseña)
+  - Hoy: el campo tiene botón de ojo accesible con teclado y etiqueta ("Mostrar contraseña" / "Ocultar contraseña").
 
-- [ ] **Aprovechar todo el ancho de la pantalla**
-  - Hoy: el contenido se queda en una columna de ~1100 px y en monitores grandes sobra mucho espacio vacío (Resumen, Eventos, Mapa, Personas, Usuarios).
-  - Esperado: el contenido usa el ancho disponible en cualquier resolución, sin que parezca zoom: el texto y los controles mantienen su tamaño y lo que crece es el número de columnas y el área de gráficas y mapa.
-  - Criterios:
-    - Quitar el ancho máximo fijo del contenido; usar rejillas que añaden columnas según el ancho (por ejemplo `repeat(auto-fit, minmax(320px, 1fr))`).
-    - Tamaño de letra base fijo (no escalar con el ancho de la pantalla). A lo más, un ligero aumento en pantallas muy grandes.
-    - Mapa: que ocupe todo el alto y ancho disponibles; panel lateral de capas fijo junto a él.
-    - Gráficas: que se ensanchen, no que se agranden los textos.
-    - Tablas: más columnas visibles antes de recurrir a scroll horizontal.
-  - Probar en: 1366×768, 1920×1080, 2560×1440 y 3440×1440 (ultrawide); y en celular.
-  - Listo cuando: en 2560×1440 no hay franjas vacías grandes y nada se ve estirado ni borroso.
+- [x] **Aprovechar todo el ancho de la pantalla** (hecho 2026-12-08/09)
+  - Contenido fluido sin ancho máximo fijo (`--pad-x`), `.ev-grid` de 2+ columnas desde pantallas medianas-grandes, `.map-wrap` a todo el alto disponible, columnas adicionales en Personas (`.col-wide`) y tamaño de letra base fijo.
 
-- [ ] **Mapa: centrar y hacer zoom automático** sobre las secciones con datos (hoy muestra el estado entero con muchas zonas vacías).
+- [x] **Mapa: centrar y hacer zoom automático** sobre las secciones con datos (hecho 2026-12-09)
+  - `AjustaVista` encuadra automáticamente los polígonos/puntos visibles al cargar o filtrar municipio, más botón **Centrar** para reencuadrar en cualquier momento.
+
+- [x] **Cambio de contraseña propio, edición de rol/clave en Usuarios, parámetros de organización, bitácora de auditoría y alerta automática de aforo** (hecho 2026-12-09)
+  - `POST /api/v1/auth/cambiar-password`, `GET/PUT /api/v1/configuracion` (conectado a `Dashboard`), `GET /api/v1/auditoria`, alerta `aforo_cercano` al superar `alerta_aforo_pct` y pestañas de Parámetros / Bitácora en `Users.tsx`.
 
 ## Backend y base de datos
 

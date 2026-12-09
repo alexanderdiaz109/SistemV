@@ -51,12 +51,14 @@ export default function People() {
         </div>
         {filas.length === 0 ? <Vacio titulo="Sin resultados">Prueba con otro nombre o quita el filtro de etiqueta.</Vacio> : (
           <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>Persona</th><th>Sección</th><th>Etiqueta</th><th>Eventos</th><th style={{ width: 190 }}>Afinidad</th></tr></thead>
+            <thead><tr><th>Persona</th><th className="col-wide">Municipio</th><th>Sección</th><th className="col-wide">Credencial</th><th>Etiqueta</th><th>Eventos</th><th style={{ width: 190 }}>Afinidad</th></tr></thead>
             <tbody>
               {filas.slice(0, 40).map(({ p, score }) => (
                 <tr key={p.id} className="click" tabIndex={0} onClick={() => setSel(p)} onKeyDown={e => e.key === 'Enter' && setSel(p)}>
-                  <td><div className="who"><Avatar nombre={p.nombre} /><div><strong style={{ fontWeight: 600 }}>{p.nombre}</strong><br /><small>{p.municipio}</small></div></div></td>
+                  <td><div className="who"><Avatar nombre={p.nombre} /><div><strong style={{ fontWeight: 600 }}>{p.nombre}</strong><br className="hide-wide" /><small className="hide-wide">{p.municipio}</small></div></div></td>
+                  <td className="col-wide">{p.municipio}</td>
                   <td className="num">{p.seccion}</td>
+                  <td className="col-wide num"><small>{p.claveUlt4 ? `••••${p.claveUlt4}` : '—'}</small></td>
                   <td><EtiquetaChip e={p.etiqueta} partido={p.partidoAfin} /></td>
                   <td className="num">{p.eventosAsistidos ?? p.asistencias.length}</td>
                   <td><div style={{ display: 'grid', gridTemplateColumns: '1fr 34px', gap: 10, alignItems: 'center' }}><Meter pct={score} label={`Afinidad de ${p.nombre}`} /><span className="num" style={{ fontWeight: 650 }}>{score}</span></div></td>

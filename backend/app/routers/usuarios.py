@@ -4,11 +4,12 @@ import hashlib
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..auth import SessionUser, get_db_manager, hash_password, require_permiso
 from ..db import DatabaseManager, map_pg_error
 from ..schemas import (
+    BitacoraItemOut,
     DispositivoCreate,
     DispositivoOut,
     UsuarioCreate,
@@ -199,5 +200,40 @@ async def revocar_dispositivo(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={"codigo": "no_encontrado", "mensaje": "Dispositivo no encontrado."},
                 )
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
+
+
+@router.get("/auditoria", response_model=list[BitacoraItemOut])
+async def listar_auditoria(
+    tabla: str | None = Query(default=None, max_length=60),
+    accion: str | None = Query(default=None, max_length=20),
+    limite: int = Query(default=100, ge=1, le=500),
+    user: SessionUser = Depends(require_permiso("usuarios")),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> list[BitacoraItemOut]:
+    clauses = ["TRUE"]
+    params: list[object] = []
+    if tabla:
+        clauses.append("tabla = %s")
+        params.append(tabla.strip())
+    if accion:
+        clauses.append("accion = %s")
+        params.append(accion.strip().upper())
+    params.append(limite)
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute(
+                f"""
+                SELECT id, ocurrido_en, usuario_id, rol, accion, tabla, registro_id
+                FROM audit.bitacora
+                WHERE {' AND '.join(clauses)}
+                ORDER BY ocurrido_en DESC
+                LIMIT %s
+                """,
+                params,
+            )
+            rows = await cur.fetchall()
+            return [BitacoraItemOut(**r) for r in rows]
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc

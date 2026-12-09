@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..auth import SessionUser, get_db_manager, require_permiso
 from ..db import DatabaseManager, map_pg_error
-from ..schemas import AlertaOut, PanelResumenOut, SerieDiaOut
+from ..schemas import AlertaOut, ConfiguracionOut, ConfiguracionUpdate, PanelResumenOut, SerieDiaOut
 
 router = APIRouter(tags=["panel"])
 
@@ -116,5 +116,54 @@ async def atender_alerta(
                     detail={"codigo": "no_encontrado", "mensaje": "La alerta no existe."},
                 )
             return AlertaOut(**row)
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
+
+
+@router.get("/configuracion", response_model=ConfiguracionOut)
+async def obtener_configuracion(
+    user: SessionUser = Depends(require_permiso("dashboard")),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> ConfiguracionOut:
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute("SELECT clave, valor::float AS valor FROM app.parametros")
+            params = {r["clave"]: r["valor"] for r in await cur.fetchall()}
+            await cur.execute("SELECT valor::text AS clave, peso::float AS peso FROM ops.pesos_valor_evento")
+            pesos = {r["clave"]: r["peso"] for r in await cur.fetchall()}
+            return ConfiguracionOut(
+                afinidad_escala=params.get("afinidad_escala", 6.0),
+                zona_margen_pts=params.get("zona_margen_pts", 10.0),
+                zona_asistentes=params.get("zona_asistentes", 30.0),
+                alerta_aforo_pct=params.get("alerta_aforo_pct", 80.0),
+                peso_alto=pesos.get("alto", 3.0),
+                peso_medio=pesos.get("medio", 2.0),
+                peso_bajo=pesos.get("bajo", 1.0),
+            )
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
+
+
+@router.put("/configuracion", response_model=ConfiguracionOut)
+async def actualizar_configuracion(
+    body: ConfiguracionUpdate,
+    user: SessionUser = Depends(require_permiso("usuarios")),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> ConfiguracionOut:
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute(
+                "SELECT app.actualizar_configuracion(%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    body.afinidad_escala,
+                    body.zona_margen_pts,
+                    body.zona_asistentes,
+                    body.alerta_aforo_pct,
+                    body.peso_alto,
+                    body.peso_medio,
+                    body.peso_bajo,
+                ),
+            )
+            return ConfiguracionOut(**body.model_dump())
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc

@@ -228,7 +228,7 @@ small, .sub { color: var(--ink-2); font-size: .84rem; }
 
 /* ───────── Mapa ───────── */
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 440px); gap: 16px; align-items: start; }
-.map-wrap { height: calc(100vh - 165px); min-height: 460px; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); }
+.map-wrap { height: calc(100vh - 150px); min-height: 500px; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); }
 .map-wrap .leaflet-container { height: 100%; width: 100%; font-family: var(--f-ui); background: var(--surface-2); }
 .leaflet-popup-content-wrapper { border-radius: 10px; }
 .scale { display: flex; align-items: center; gap: 8px; font-size: .78rem; color: var(--ink-2); }
@@ -293,8 +293,10 @@ small, .sub { color: var(--ink-2); font-size: .84rem; }
 .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); cursor: pointer; }
 .pw-toggle:hover { background: var(--surface-2); color: var(--ink); }
 
-.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 780px), 1fr)); gap: 8px 16px; }
+.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 580px), 1fr)); gap: 8px 16px; }
 .ev-grid .ev { margin-bottom: 0; }
+.hide-wide { display: none; }
+@media (max-width: 720px) { .col-wide { display: none; } .hide-wide { display: inline; } }
 
 .capture-grid { max-width: 440px; margin: 0 auto; }
 @media (min-width: 1000px) {
@@ -305,7 +307,11 @@ small, .sub { color: var(--ink-2); font-size: .84rem; }
 @media (min-width: 860px) {
   .map-layout .stack { position: sticky; top: 72px; max-height: calc(100vh - 90px); overflow: auto; }
 }
-@media (min-width: 1700px) { .cols-8-4 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+@media (min-width: 1700px) {
+  .cols-8-4 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .cols-7-5 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .ribbon { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+}
 @media (min-width: 2200px) { body { font-size: 16px; }  }
 
 /* ───────── Captura: lectura de la credencial ───────── */

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Eye, EyeOff, Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { useSesion } from '../services/session'
-import { Seg } from '../components/ui'
+import { PasswordInput, Seg } from '../components/ui'
 import StitchMark from '../components/StitchMark'
 import type { Workspace } from '../types'
 
@@ -10,7 +10,6 @@ export default function Login() {
   const [workspace, setWorkspace] = useState<Workspace>('campana')
   const [correo, setCorreo] = useState('')
   const [password, setPassword] = useState('')
-  const [verPassword, setVerPassword] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState('')
 
@@ -83,25 +82,12 @@ export default function Login() {
 
           <label className="field">
             Contraseña
-            <span className="pw">
-              <input
-                type={verPassword ? 'text' : 'password'}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-              <button
-                type="button"
-                className="pw-toggle"
-                onClick={() => setVerPassword(v => !v)}
-                aria-label={verPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                aria-pressed={verPassword}
-                title={verPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-              >
-                {verPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </span>
+            <PasswordInput
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
           </label>
 
           {error && <div className="msg bad" role="alert">{error}</div>}

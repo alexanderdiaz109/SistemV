@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react'
+import L from 'leaflet'
 import { CircleMarker, GeoJSON, MapContainer, TileLayer, Tooltip, useMap } from 'react-leaflet'
-import { CheckCircle2 } from 'lucide-react'
+import { CheckCircle2, LocateFixed } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
@@ -20,6 +21,37 @@ function VuelaA({ s }: { s: Seccion | null }) {
   return null
 }
 
+function AjustaVista({
+  poligonos,
+  puntos,
+  claveVista,
+  activo,
+}: {
+  poligonos: MapaFeature[]
+  puntos: Seccion[]
+  claveVista: string
+  activo: boolean
+}) {
+  const map = useMap()
+  useEffect(() => {
+    if (!activo) return
+    const bounds = L.latLngBounds([])
+    if (poligonos.length > 0) {
+      try {
+        const layer = L.geoJSON({ type: 'FeatureCollection', features: poligonos } as unknown as GeoJsonData)
+        bounds.extend(layer.getBounds())
+      } catch {
+        /* fallback a puntos */
+      }
+    }
+    for (const p of puntos) bounds.extend([p.lat, p.lng])
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14, animate: true })
+    }
+  }, [map, claveVista, activo, poligonos.length, puntos.length])
+  return null
+}
+
 export default function MapPage() {
   const { viz, can } = useSesion()
   const { data: secciones, recargar: recargarSecciones } = useAsync(() => api.listarSecciones(), [])
@@ -28,6 +60,7 @@ export default function MapPage() {
   const { data: geojson, recargar: recargarGeojson } = useAsync(() => api.obtenerMapaGeojson(capaApi), [capaApi])
   const [municipio, setMunicipio] = useState('todos')
   const [selId, setSelId] = useState<number | null>(null)
+  const [encuadreSeq, setEncuadreSeq] = useState(0)
   const [marcandoVisita, setMarcandoVisita] = useState(false)
 
   const marcarVisita = async (numero: number) => {
@@ -89,6 +122,12 @@ export default function MapPage() {
         <div className="map-wrap">
           <MapContainer center={[20.97, -89.62]} zoom={9} scrollWheelZoom>
             <TileLayer key={viz.modo} attribution={TILES_ATTR} url={TILES_URL} maxZoom={19} className={viz.modo === 'oscuro' ? 'tiles-oscuro' : 'tiles-claro'} />
+            <AjustaVista
+              poligonos={featuresPoligono}
+              puntos={visibles}
+              claveVista={`${municipio}-${encuadreSeq}-${featuresPoligono.length}-${visibles.length}`}
+              activo={selId === null}
+            />
             <VuelaA s={sel} />
 
             {featuresPoligono.length > 0 && (
@@ -130,7 +169,19 @@ export default function MapPage() {
         </div>
 
         <div className="stack">
-          <Panel title="Capa">
+          <Panel
+            title="Capa"
+            action={(
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => { setSelId(null); setEncuadreSeq(n => n + 1) }}
+                title="Centrar y ajustar zoom a las secciones visibles"
+              >
+                <LocateFixed size={15} />Centrar
+              </button>
+            )}
+          >
             <div style={{ display: 'grid', gap: 14 }}>
               <Seg<Modo> label="Capa del mapa" value={modo} onChange={setModo} options={[{ value: 'asistencia', label: 'Asistencia' }, { value: 'historico', label: 'Histórico' }, { value: 'cobertura', label: 'Cobertura' }]} />
               <label className="field">Municipio
