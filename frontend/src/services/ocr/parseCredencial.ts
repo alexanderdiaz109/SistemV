@@ -31,7 +31,7 @@ export function curpConDigitoValido(curp: string): boolean {
   return curp.length === 18 && !/[^0-9A-ZÑ]/.test(curp) && digitoVerificadorCurp(curp.slice(0, 17)) === curp[17]
 }
 
-export const sinAcentos = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '')
+export const sinAcentos = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 const norm = (s: string) => sinAcentos(s).toUpperCase()
 
 // Confusiones típicas del OCR según lo que debería haber en esa posición.
@@ -69,16 +69,21 @@ const fechaOk = (yy: string, mm: string, dd: string) => {
   const m = Number(mm), d = Number(dd)
   return /^\d\d$/.test(yy) && m >= 1 && m <= 12 && d >= 1 && d <= 31
 }
-const claveFechaOk = (c: string) => fechaOk(c.slice(6, 8), c.slice(8, 10), c.slice(10, 12)) && Number(c.slice(12, 14)) >= 1 && Number(c.slice(12, 14)) <= 33 && (c[14] === 'H' || c[14] === 'M')
+const claveFechaOk = (c: string) => {
+  const est = Number(c.slice(12, 14))
+  return fechaOk(c.slice(6, 8), c.slice(8, 10), c.slice(10, 12)) && ((est >= 1 && est <= 33) || est === 87 || est === 88) && (c[14] === 'H' || c[14] === 'M')
+}
 const curpFechaOk = (c: string) => fechaOk(c.slice(4, 6), c.slice(6, 8), c.slice(8, 10)) && ESTADOS_CURP.has(c.slice(11, 13))
 
 interface Cand { texto: string; sust: number; bonus: number }
 
 function candidatos(lineas: string[], plantilla: Tipo[], ok: (t: string) => boolean, etiqueta: RegExp): Cand[] {
   const out: Cand[] = []
-  for (const linea of lineas) {
+  for (let idx = 0; idx < lineas.length; idx++) {
+    const linea = lineas[idx]
     const compacta = norm(linea).replace(/[^0-9A-Z|!]/g, '').replace(/Ñ/g, 'N')
-    const bonus = etiqueta.test(norm(linea)) ? 1 : 0
+    const prevNorm = idx > 0 ? norm(lineas[idx - 1]) : ''
+    const bonus = etiqueta.test(norm(linea)) || etiqueta.test(prevNorm) ? 1 : 0
     for (let i = 0; i + 18 <= compacta.length; i++) {
       const aj = ajustar(compacta.slice(i, i + 18), plantilla)
       if (aj && ok(aj.texto)) out.push({ ...aj, bonus })
@@ -99,29 +104,30 @@ function repararCurp(curp: string): string | null {
     const aj = ajustar(prueba, PLANTILLA_CURP)
     if (aj && aj.sust === 0 && curpFechaOk(prueba) && curpConDigitoValido(prueba)) hallazgos.add(prueba)
   }
-  // Un dígito final mal leído también se puede recalcular, pero solo si el resto es coherente.
   const recalculado = curp.slice(0, 17) + digitoVerificadorCurp(curp.slice(0, 17))
   if (recalculado !== curp && curpFechaOk(recalculado)) hallazgos.add(recalculado)
   return hallazgos.size === 1 ? [...hallazgos][0] : null
 }
 
 const digitosDe = (s: string) => s.split('').map(c => (/[0-9]/.test(c) ? c : (A_DIGITO[c] ?? ''))).join('')
-
+const letrasDe = (s: string) => s.split('').map(c => (/[A-Z]/.test(c) ? c : (A_LETRA[c] ?? c))).join('')
 
 /**
  * La posición 17 de la CURP (homoclave) es un DÍGITO si naciste en 1900-1999 y una LETRA si naciste desde 2000.
- * El dígito verificador no distingue O de 0 en esa posición, así que se decide por el siglo.
  */
-function homoclaveSegunSiglo(curp: string, textoTodo: string, anioActual: number): string {
+function homoclaveSegunSiglo(curp: string, textoTodo: string, anioActual: number, birthYY?: string): string {
   const yy = Number(curp.slice(4, 6))
   let siglo: 1900 | 2000 | null = null
-  // 1) Fecha de nacimiento impresa (dd/mm/aaaa) que coincida con la CURP.
   const t = norm(textoTodo)
   for (const m of t.matchAll(/([0-9OQDILZSGTB|!]{2})\s*[\/.\-]\s*([0-9OQDILZSGTB|!]{2})\s*[\/.\-]\s*([0-9OQDILZSGTB|!]{4})/g)) {
     const y = Number(digitosDe(m[3]))
     if (y % 100 === yy && digitosDe(m[2]) === curp.slice(6, 8) && digitosDe(m[1]) === curp.slice(8, 10)) { siglo = y >= 2000 ? 2000 : 1900; break }
   }
-  // 2) Sin fecha impresa: quien tiene credencial tiene al menos 18 años.
+  if (!siglo && birthYY && Number(birthYY) === yy) {
+    const maxAnio = anioActual - 18
+    if (maxAnio >= 2000 && yy <= maxAnio - 2000) siglo = 2000
+    else if (yy >= 27 || yy > maxAnio % 100) siglo = 1900
+  }
   if (!siglo) {
     const maxAnio = anioActual - 18
     if (maxAnio >= 2000 && yy <= maxAnio - 2000) siglo = 2000
@@ -136,37 +142,79 @@ function homoclaveSegunSiglo(curp: string, textoTodo: string, anioActual: number
 function limpiaNombre(l: string): string {
   return l
     .replace(/\bSEXO\b.*$/i, '')
+    .replace(/\bFECHA\s*(?:DE\s*)?NAC(?:IMIENTO)?\b.*$/i, '')
+    .replace(/\b\d{2}\s*[\/.\-]\s*\d{2}\s*[\/.\-]\s*\d{2,4}\b.*$/g, '')
+    .replace(/\bEDAD\b.*$/i, '')
     .replace(/[^A-ZÁÉÍÓÚÜÑa-záéíóúüñ' .-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase()
 }
 
+const RUIDO_NOMBRE = /^(?:H|M|SEXO|EDAD|FECHA|DE|NACIMIENTO|DOMICILIO|INE|MEXICO|CLAVE|ELECTOR|CURP)$/
+
 function nombreDelFrente(lineas: string[]): { nombre?: string; lineas: number } {
-  const iNom = lineas.findIndex(l => /^\W*NOMBRE\b/.test(norm(l)))
+  const iNom = lineas.findIndex(l => /^\W*(?:N[O0]M[BR][RE]E?|HOMBRE)\b/.test(norm(l)))
   if (iNom < 0) return { lineas: 0 }
-  let iDom = lineas.findIndex((l, i) => i > iNom && /DOMICILIO|^\W*CALLE\b|^\W*C\.?\s?\d|\bCOL\b/.test(norm(l)))
+  let iDom = lineas.findIndex((l, i) => i > iNom && /DOMICILIO|^\W*CALLE\b|^\W*C\.?\s?\d|\bCOL\b|\bCLAVE\b|\bCURP\b/.test(norm(l)))
   if (iDom < 0 || iDom > iNom + 6) iDom = iNom + 5
-  const crudas = [lineas[iNom].replace(/^\W*NOMBRE\b/i, ''), ...lineas.slice(iNom + 1, iDom)]
-  const limpias = crudas.map(limpiaNombre).filter(l => l.length >= 2 && !/\d/.test(l) && !/^(H|M)$/.test(l)).slice(0, 3)
+  const primera = lineas[iNom].replace(/^\W*(?:N[O0]M[BR][RE]E?|HOMBRE)\b/i, '')
+  const crudas = [primera, ...lineas.slice(iNom + 1, iDom)]
+  const limpias = crudas
+    .map(limpiaNombre)
+    .filter(l => l.length >= 2 && !/\d/.test(l) && !RUIDO_NOMBRE.test(l))
+    .slice(0, 3)
   if (limpias.length === 0) return { lineas: 0 }
+  if (limpias.length === 1) return { nombre: limpias[0], lineas: 1 }
   const nombres = limpias[limpias.length - 1]
   const apellidos = limpias.slice(0, -1).join(' ')
   return { nombre: `${nombres} ${apellidos}`.trim(), lineas: limpias.length }
 }
 
-/** Nombre desde la zona de lectura mecánica del reverso: APELLIDO<MATERNO<<NOMBRES. */
-function nombreDelReverso(lineas: string[]): string | undefined {
+interface DatosMrz {
+  nombre?: string
+  fechaNacYYMMDD?: string
+  sexo?: 'H' | 'M'
+  vigencia?: number
+}
+
+/**
+ * Extrae datos de la zona de lectura mecánica (MRZ) del reverso de la INE (ICAO TD1):
+ * - Línea 2: <YYMMDD nac><d><H|M><YYMMDD vig><d>MEX...
+ * - Línea 3: APELLIDO1<APELLIDO2<<NOMBRE(S)<<<
+ */
+function datosDelReversoMrz(lineas: string[]): DatosMrz {
+  const out: DatosMrz = {}
   for (const l of lineas) {
     const c = norm(l).replace(/\s+/g, '').replace(/[«‹〈]/g, '<')
-    const m = c.match(/([A-Z]{2,}(?:<[A-Z]{2,}){0,2})<<([A-Z]{2,}(?:<[A-Z]{2,})*)/)
-    if (m) {
-      const apellidos = m[1].replace(/</g, ' ').trim()
-      const nombres = m[2].replace(/</g, ' ').trim()
-      if (apellidos && nombres) return `${nombres} ${apellidos}`
+
+    // Línea 2 MRZ (contiene fecha nac + sexo + fecha vencimiento + MEX)
+    const m2 = c.match(/([0-9OQDILZSGTB]{6})([0-9OQDILZSGTB<])([HMX01])([0-9OQDILZSGTB]{6})([0-9OQDILZSGTB<])MEX/)
+    if (m2) {
+      const fnac = digitosDe(m2[1])
+      const fvig = digitosDe(m2[4])
+      const sex = m2[3] === 'H' || m2[3] === 'M' ? m2[3] : undefined
+      if (fnac.length === 6 && fechaOk(fnac.slice(0, 2), fnac.slice(2, 4), fnac.slice(4, 6))) {
+        out.fechaNacYYMMDD = fnac
+      }
+      if (sex) out.sexo = sex
+      if (fvig.length === 6 && fechaOk(fvig.slice(0, 2), fvig.slice(2, 4), fvig.slice(4, 6))) {
+        const y = 2000 + Number(fvig.slice(0, 2))
+        if (y >= 2015 && y <= 2099) out.vigencia = y
+      }
+    }
+
+    // Línea 3 MRZ (APELLIDO1<APELLIDO2<<NOMBRES)
+    const m3 = c.match(/([A-Z0-9]{2,}(?:<[A-Z0-9]{2,}){0,2})<<([A-Z0-9]{2,}(?:<[A-Z0-9]{2,})*)/)
+    if (m3 && !c.startsWith('IDMEX')) {
+      const apellidos = letrasDe(m3[1]).replace(/</g, ' ').trim()
+      const nombres = letrasDe(m3[2]).replace(/</g, ' ').trim()
+      if (apellidos.length >= 2 && nombres.length >= 2) {
+        out.nombre = `${nombres} ${apellidos}`
+      }
     }
   }
-  return undefined
+  return out
 }
 
 const letras = (s: string) => sinAcentos(s).toUpperCase().replace(/[^A-Z]/g, '')
@@ -183,6 +231,7 @@ export function parseCredencial(textoFrente: string, textoReverso = '', anioActu
   const todo = `${textoFrente}\n${textoReverso}`
   const lineas = todo.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   const lineasFrente = textoFrente.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  const mrz = datosDelReversoMrz(textoReverso ? textoReverso.split(/\r?\n/) : lineas)
 
   // CURP
   const curpC = candidatos(lineas, PLANTILLA_CURP, curpFechaOk, /CURP/)
@@ -197,7 +246,7 @@ export function parseCredencial(textoFrente: string, textoReverso = '', anioActu
   }
 
   if (res.curp) {
-    const ajustada = homoclaveSegunSiglo(res.curp, todo, anioActual)
+    const ajustada = homoclaveSegunSiglo(res.curp, todo, anioActual, mrz.fechaNacYYMMDD?.slice(0, 2))
     if (ajustada !== res.curp && (curpConDigitoValido(ajustada) || !curpConDigitoValido(res.curp))) res.curp = ajustada
   }
 
@@ -205,7 +254,7 @@ export function parseCredencial(textoFrente: string, textoReverso = '', anioActu
   const claveC = candidatos(lineas, PLANTILLA_CLAVE, claveFechaOk, /CLAVE|ELECTOR/)
   if (claveC.length) res.claveElector = mejor(claveC).texto
 
-  // Cruce clave de elector ↔ CURP: comparten fecha de nacimiento y sexo.
+  // Cruce clave de elector ↔ CURP (y MRZ reverso)
   if (res.claveElector && res.curp) {
     const fClave = res.claveElector.slice(6, 12), fCurp = res.curp.slice(4, 10)
     const sClave = res.claveElector[14], sCurp = res.curp[10]
@@ -221,25 +270,40 @@ export function parseCredencial(textoFrente: string, textoReverso = '', anioActu
     if (res.curp && !res.claveElector) dudar('claveElector')
   }
 
-  // Sección y vigencia
+  // Sección (acepta espacios, dos puntos o salto de línea entre SECCIÓN y los dígitos)
   const t = norm(todo)
-  const mSec = t.match(/SECCI[O0]N[^0-9A-Z|!]{0,3}([0-9OQDILZSGTB|!]{3,4})(?![0-9A-Z])/)
+  const mSec = t.match(/SECC[I1L!|]?[O0Q]N[\s:.\-]{0,12}([0-9OQDILZSGTB|!]{3,4})(?![0-9A-Z])/)
   if (mSec) {
     const n = Number(digitosDe(mSec[1]))
     if (n >= 1 && n <= 9999) res.seccion = n
   }
-  const mVig = t.match(/VIGENCIA[^0-9A-Z|!]{0,3}([0-9OQDILZSGTB|!]{4})(?![0-9])/)
-  if (mVig) {
-    const y = Number(digitosDe(mVig[1]))
+
+  // Vigencia: soporta "VIGENCIA 2023-2033" (toma el 2.º año) y "VIGENCIA\n2030"
+  const mVigRango = t.match(/VIGENCIA[\s:.\-]{0,16}([0-9OQDILZSGTB|!]{4})\s*[-–/]\s*([0-9OQDILZSGTB|!]{4})(?![0-9])/)
+  const mVigSimple = t.match(/VIGENCIA[\s:.\-]{0,16}([0-9OQDILZSGTB|!]{4})(?![0-9])/)
+  const rawVig = mVigRango ? mVigRango[2] : mVigSimple ? mVigSimple[1] : undefined
+  if (rawVig) {
+    const y = Number(digitosDe(rawVig))
     if (y >= 2000 && y <= 2099) {
       res.vigencia = y
-      if (y < anioActual || y > anioActual + 11) dudar('vigencia')
+      if (y < anioActual || y > anioActual + 15) dudar('vigencia')
+    }
+  }
+  // Si el reverso MRZ trae año de vigencia, lo usa o valida contra el frente
+  if (mrz.vigencia) {
+    if (!res.vigencia) {
+      res.vigencia = mrz.vigencia
+      if (res.vigencia < anioActual || res.vigencia > anioActual + 15) dudar('vigencia')
+    } else if (res.vigencia !== mrz.vigencia) {
+      res.vigencia = mrz.vigencia
+      res.dudosos = res.dudosos.filter(c => c !== 'vigencia')
+      if (res.vigencia < anioActual || res.vigencia > anioActual + 15) dudar('vigencia')
     }
   }
 
   // Nombre
   const front = nombreDelFrente(lineasFrente)
-  const rev = nombreDelReverso(lineas)
+  const rev = mrz.nombre
   if (front.nombre) {
     res.nombre = front.nombre
     if (front.lineas < 2) dudar('nombre')

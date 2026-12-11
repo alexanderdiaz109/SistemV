@@ -81,3 +81,21 @@ test('la homoclave se decide por el siglo (O vs 0)', () => {
   const r2 = parseCredencial(frente().replace(`CURP ${CURP}`, 'CURP HEGG560427MVZRRLO4'), '', 2026)
   assert.equal(r2.curp, CURP)
 })
+
+test('lee vigencia en rango (2023-2033) y sección en línea siguiente', () => {
+  const t = frente()
+    .replace('SECCIÓN 0456 VIGENCIA 2030', 'SECCIÓN\n0456\nVIGENCIA\n2023 - 2033')
+    .replace('GOMEZ\nGARCIA\nGABRIEL', 'GOMEZ SEXO H\nGARCIA FECHA DE NACIMIENTO 27/04/1956\nGABRIEL')
+  const r = parseCredencial(t, '', 2026)
+  assert.equal(r.seccion, 456)
+  assert.equal(r.vigencia, 2033)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('extrae vigencia y nombre desde el MRZ completo del reverso', () => {
+  const t = frente().replace('VIGENCIA 2030', '').replace('GOMEZ\nGARCIA\nGABRIEL\n', '')
+  const rev = 'IDMEX1234567890<<0123456789012\n5604273M3212319MEX<<<<<<<<<<<0\nGOMEZ<GARCIA<<GABRIEL<<<<<<<<<'
+  const r = parseCredencial(t, rev, 2026)
+  assert.equal(r.vigencia, 2032)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})

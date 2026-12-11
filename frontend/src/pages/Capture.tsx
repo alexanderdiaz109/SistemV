@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, ScanText, WifiOff } from 'lucide-react'
+import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, ScanText, Upload, WifiOff } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
@@ -8,27 +8,62 @@ import { puedeCapturar } from '../services/scoring'
 import { enmascara, normaliza, validaClaveElector, validaCurp, validaSeccion, validaVigencia } from '../services/validators'
 import { contarOffline, eliminarOffline, encolarOffline, listarOffline, type AsistentePendiente } from '../services/offlineQueue'
 import { Avatar, ValorMark, Vacio } from '../components/ui'
+import CamaraINE from '../components/CamaraINE'
 import { leerCredencial, precalentarOcr } from '../services/ocr/leerCredencial'
 import { lecturaVacia, type Campo } from '../services/ocr/parseCredencial'
 
 type Borrador = Omit<AsistentePendiente, 'opId' | 'capturadoEn'>
 const vacio = (eventoId: string, por: string): Borrador => ({ eventoId, nombre: '', claveElector: '', curp: '', seccion: 0, vigencia: 0, consentimiento: false, registradoPor: por })
 
-function Marco({ lado, url, onFile, onRepetir }: { lado: 'frente' | 'reverso'; url: string | null; onFile: (f: File) => void; onRepetir: () => void }) {
+function Marco({
+  lado,
+  url,
+  onAbrirCamara,
+  onSubirArchivo,
+  onRepetir,
+}: {
+  lado: 'frente' | 'reverso'
+  url: string | null
+  onAbrirCamara: () => void
+  onSubirArchivo: (f: File) => void
+  onRepetir: () => void
+}) {
+  const fileRef = useRef<HTMLInputElement | null>(null)
   return (
     <div>
       <div className="frame">
         {url ? <img src={url} alt={`Foto del ${lado} de la credencial`} /> : (
-          <label>
+          <button type="button" className="frame-trigger" onClick={onAbrirCamara}>
             <Camera size={30} />
-            <strong>Fotografía el {lado}</strong>
-            <small>Alinea la credencial dentro del marco</small>
-            <input type="file" accept="image/*" capture="environment" onChange={e => e.target.files?.[0] && onFile(e.target.files[0])} />
-          </label>
+            <strong>Fotografía el {lado} de la INE</strong>
+            <small>Abre la cámara con guía para encuadrar la credencial</small>
+          </button>
         )}
         <i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />
       </div>
-      {url && <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={onRepetir}><RotateCcw size={14} />Repetir foto</button>}
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files?.[0]
+          if (f) onSubirArchivo(f)
+          e.target.value = ''
+        }}
+      />
+      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        {url ? (
+          <>
+            <button type="button" className="btn ghost sm" onClick={onAbrirCamara}><Camera size={14} />Tomar otra</button>
+            <button type="button" className="btn ghost sm" onClick={onRepetir}><RotateCcw size={14} />Quitar</button>
+          </>
+        ) : (
+          <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()}>
+            <Upload size={14} />Subir foto de galería
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -40,6 +75,7 @@ export default function Capture() {
   const { data: registrados, recargar } = useAsync(() => api.listarAsistentes(id), [id])
 
   const [paso, setPaso] = useState(0)
+  const [camaraLado, setCamaraLado] = useState<'frente' | 'reverso' | null>(null)
   const [frente, setFrente] = useState<string | null>(null)
   const [reverso, setReverso] = useState<string | null>(null)
   // Las fotos se quedan en la memoria del teléfono: solo sirven para leer los datos y nunca se envían.
@@ -54,6 +90,7 @@ export default function Capture() {
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'bad'; texto: string } | null>(null)
   const [enLinea, setEnLinea] = useState(navigator.onLine)
   const [pendientes, setPendientes] = useState(0)
+  const galeriaInputRef = useRef<HTMLInputElement | null>(null)
 
   const sincronizarPendientes = useCallback(async () => {
     const lote = await listarOffline(workspace)
@@ -105,6 +142,19 @@ export default function Capture() {
 
   const set = <K extends keyof Borrador>(k: K, v: Borrador[K]) => setB(p => ({ ...p, [k]: v }))
 
+  const aplicarFoto = (lado: 'frente' | 'reverso', archivo: File, previewUrl?: string) => {
+    const url = previewUrl ?? URL.createObjectURL(archivo)
+    if (lado === 'frente') {
+      if (frente) URL.revokeObjectURL(frente)
+      setArchivoFrente(archivo)
+      setFrente(url)
+    } else {
+      if (reverso) URL.revokeObjectURL(reverso)
+      setArchivoReverso(archivo)
+      setReverso(url)
+    }
+  }
+
   const leer = async () => {
     if (!archivoFrente) return
     setMsg(null)
@@ -112,7 +162,7 @@ export default function Capture() {
     try {
       const l = await leerCredencial(archivoFrente, archivoReverso, (etapa, fraccion) => setLeyendo({ etapa, fraccion }))
       if (lecturaVacia(l)) {
-        setMsg({ tipo: 'bad', texto: 'No se pudo leer la credencial. Repite la foto con buena luz, sin reflejos y con la credencial completa dentro del marco, o captura los datos a mano.' })
+        setMsg({ tipo: 'bad', texto: 'No se pudo leer la credencial. Repite la foto encuadrando bien la INE dentro del marco, sin reflejos, o captura los datos a mano.' })
         return
       }
       setB(p => ({ ...p, nombre: l.nombre ?? '', claveElector: l.claveElector ?? '', curp: l.curp ?? '', seccion: l.seccion ?? 0, vigencia: l.vigencia ?? 0 }))
@@ -201,14 +251,26 @@ export default function Capture() {
           {msg && <div className={`msg ${msg.tipo}`} role="status">{msg.texto}</div>}
 
           {paso === 0 && (<>
-            <Marco lado="frente" url={frente} onFile={f => { setArchivoFrente(f); setFrente(URL.createObjectURL(f)) }} onRepetir={() => { setArchivoFrente(null); setFrente(null) }} />
+            <Marco
+              lado="frente"
+              url={frente}
+              onAbrirCamara={() => setCamaraLado('frente')}
+              onSubirArchivo={f => aplicarFoto('frente', f)}
+              onRepetir={() => { setArchivoFrente(null); setFrente(null) }}
+            />
             <small className="muted">La foto se queda en tu teléfono: solo se usa para leer los datos y no se envía.</small>
             <button className="btn primary block" disabled={!frente} onClick={() => setPaso(1)}>Continuar con el reverso</button>
             <button className="btn ghost" onClick={() => setPaso(2)}>Capturar los datos a mano</button>
           </>)}
 
           {paso === 1 && (<>
-            <Marco lado="reverso" url={reverso} onFile={f => { setArchivoReverso(f); setReverso(URL.createObjectURL(f)) }} onRepetir={() => { setArchivoReverso(null); setReverso(null) }} />
+            <Marco
+              lado="reverso"
+              url={reverso}
+              onAbrirCamara={() => setCamaraLado('reverso')}
+              onSubirArchivo={f => aplicarFoto('reverso', f)}
+              onRepetir={() => { setArchivoReverso(null); setReverso(null) }}
+            />
             {leyendo ? (
               <div className="leyendo" role="status" aria-live="polite">
                 <strong>{leyendo.etapa}</strong>
@@ -216,7 +278,7 @@ export default function Capture() {
                 <small>La primera lectura puede tardar un poco más mientras se prepara el motor.</small>
               </div>
             ) : (<>
-              <button className="btn primary block" disabled={!archivoFrente} onClick={leer}><ScanText size={17} />{reverso ? 'Leer datos' : 'Leer solo con el frente'}</button>
+              <button className="btn primary block" disabled={!archivoFrente} onClick={leer}><ScanText size={17} />{reverso ? 'Leer datos de la INE' : 'Leer solo con el frente'}</button>
               <button className="btn ghost" onClick={() => setPaso(0)}>Volver al frente</button>
             </>)}
           </>)}
@@ -254,6 +316,32 @@ export default function Capture() {
         </div>
       </div>
       </div>
+
+      {camaraLado && (
+        <CamaraINE
+          lado={camaraLado}
+          onCapturar={(archivo, url) => {
+            aplicarFoto(camaraLado, archivo, url)
+            setCamaraLado(null)
+          }}
+          onCerrar={() => setCamaraLado(null)}
+          onUsarGaleria={() => galeriaInputRef.current?.click()}
+        />
+      )}
+      <input
+        ref={galeriaInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files?.[0]
+          if (f) {
+            aplicarFoto(camaraLado ?? (paso === 0 ? 'frente' : 'reverso'), f)
+            setCamaraLado(null)
+          }
+          e.target.value = ''
+        }}
+      />
     </>
   )
 }

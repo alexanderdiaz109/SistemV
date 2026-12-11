@@ -248,8 +248,34 @@ small, .sub { color: var(--ink-2); font-size: .84rem; }
 .steps div.on { color: var(--ink); } .steps div.on i { background: var(--accent-mark); }
 .frame { position: relative; aspect-ratio: 85.6 / 54; border-radius: 14px; background: var(--surface-2); overflow: hidden; display: grid; place-items: center; text-align: center; color: var(--ink-2); }
 .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.frame label { cursor: pointer; display: grid; gap: 6px; place-items: center; position: absolute; inset: 0; padding: 16px; font-size: .9rem; z-index: 1; }
+.frame label, .frame .frame-trigger { cursor: pointer; display: grid; gap: 6px; place-items: center; align-content: center; position: absolute; inset: 0; padding: 16px; font-size: .9rem; z-index: 1; border: 0; background: transparent; width: 100%; color: inherit; }
+.frame .frame-trigger:hover { background: color-mix(in srgb, var(--accent-mark) 7%, transparent); }
 .frame input { display: none; }
+
+/* Visor de cámara en vivo con marco CR-80 */
+.cam-overlay { position: fixed; inset: 0; z-index: 2500; background: #05080f; color: #fff; display: grid; grid-template-rows: auto 1fr auto; }
+.cam-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: rgba(5, 8, 15, .85); }
+.cam-top strong { display: block; font-size: 1rem; }
+.cam-top small { color: rgba(255, 255, 255, .75); font-size: .8rem; }
+.cam-stage { position: relative; overflow: hidden; display: grid; place-items: center; background: #000; }
+.cam-video { width: 100%; height: 100%; object-fit: cover; }
+.cam-mask { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; pointer-events: none; }
+.cam-guide { position: relative; width: min(92vw, 560px); aspect-ratio: 85.6 / 54; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(5, 8, 15, .64); border: 1.5px solid rgba(255, 255, 255, .45); overflow: hidden; }
+.cam-guide .c { position: absolute; width: 28px; height: 28px; border: 3.5px solid #60a5fa; z-index: 2; }
+.cam-guide .c.tl { top: 6px; left: 6px; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; }
+.cam-guide .c.tr { top: 6px; right: 6px; border-left: 0; border-bottom: 0; border-top-right-radius: 10px; }
+.cam-guide .c.bl { bottom: 6px; left: 6px; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; }
+.cam-guide .c.br { bottom: 6px; right: 6px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
+.cam-hint { position: absolute; inset: 0; opacity: .55; pointer-events: none; }
+.cam-hint-top { position: absolute; top: 8%; left: 8%; right: 8%; text-align: center; font-size: .68rem; font-weight: 700; letter-spacing: .12em; color: rgba(255, 255, 255, .85); border-bottom: 1px dashed rgba(255, 255, 255, .35); padding-bottom: 4px; }
+.cam-hint-photo { position: absolute; left: 6%; top: 26%; width: 21%; height: 48%; border: 1.5px dashed rgba(255, 255, 255, .6); border-radius: 6px; display: grid; place-items: center; font-size: .72rem; color: rgba(255, 255, 255, .75); }
+.cam-hint-mrz { position: absolute; left: 5%; right: 5%; bottom: 8%; height: 28%; border: 1.5px dashed rgba(255, 255, 255, .6); border-radius: 6px; display: grid; place-items: center; font-family: monospace; font-size: .72rem; letter-spacing: .06em; color: rgba(255, 255, 255, .85); }
+.cam-err { position: relative; z-index: 3; max-width: 360px; padding: 20px; text-align: center; display: grid; gap: 14px; background: rgba(15, 23, 42, .92); border-radius: 14px; margin: 16px; }
+.cam-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); background: rgba(5, 8, 15, .92); }
+.cam-icon { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.cam-shutter { border: 0; border-radius: 999px; padding: 12px 26px; background: #fff; color: #0e1b2e; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 48px; }
+.cam-shutter:disabled { opacity: .5; cursor: not-allowed; }
+.cam-link { border: 0; background: transparent; color: rgba(255, 255, 255, .85); font-size: .86rem; font-weight: 600; cursor: pointer; padding: 8px; }
 .frame .c { position: absolute; width: 26px; height: 26px; border: 3px solid var(--accent-mark); z-index: 2; pointer-events: none; }
 .frame .c.tl { top: 10px; left: 10px; border-right: 0; border-bottom: 0; border-top-left-radius: 8px; } .frame .c.tr { top: 10px; right: 10px; border-left: 0; border-bottom: 0; border-top-right-radius: 8px; }
 .frame .c.bl { bottom: 10px; left: 10px; border-right: 0; border-top: 0; border-bottom-left-radius: 8px; } .frame .c.br { bottom: 10px; right: 10px; border-left: 0; border-top: 0; border-bottom-right-radius: 8px; }
