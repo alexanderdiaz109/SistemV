@@ -53,11 +53,13 @@ def _hash(password: str) -> str:
         cmd = shlex.split(os.environ["VOT_HASH_CMD"])
     else:
         cmd = COMPOSE + ["exec", "-T", "backend", "python", "-c",
-                         "import sys;from app.auth import hash_password;print(hash_password(sys.stdin.readline().rstrip('\\n')))"]
-    r = subprocess.run(cmd, input=password + "\n", capture_output=True, text=True)
-    if r.returncode != 0 or not r.stdout.strip().startswith("$argon2"):
-        raise SystemExit(f"No se pudo generar el hash: {r.stderr.strip()}")
-    return r.stdout.strip()
+                         "import sys;from app.auth import hash_password;print(hash_password(sys.stdin.readline().rstrip('\\r\\n')))"]
+    r = subprocess.run(cmd, input=(password + "\n").encode("utf-8"), capture_output=True)
+    stdout = r.stdout.decode("utf-8", errors="replace").strip()
+    stderr = r.stderr.decode("utf-8", errors="replace").strip()
+    if r.returncode != 0 or not stdout.startswith("$argon2"):
+        raise SystemExit(f"No se pudo generar el hash: {stderr}")
+    return stdout
 
 
 def _password() -> str:
