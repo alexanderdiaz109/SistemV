@@ -1,7 +1,7 @@
 // Ejecutar:  npx tsx --test src/services/ocr/parseCredencial.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { curpConDigitoValido, digitoVerificadorCurp, parseCredencial } from './parseCredencial'
+import { curpConDigitoValido, digitoVerificadorCurp, extraerPorGeometria, parseCredencial, type PalabraOcr } from './parseCredencial'
 
 // Datos inventados. La CURP "HEGG560427MVZRRL04" es el ejemplo público del instructivo de RENAPO.
 const CURP = 'HEGG560427MVZRRL04'
@@ -98,4 +98,115 @@ test('extrae vigencia y nombre desde el MRZ completo del reverso', () => {
   const r = parseCredencial(t, rev, 2026)
   assert.equal(r.vigencia, 2032)
   assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('formato tabular modelo G/H con LOCALIDAD y DOMICILIO mal leído no contamina nombre ni sección', () => {
+  const t = `INSTITUTO NACIONAL ELECTORAL
+NOMBRE
+GOMEZ .
+GARCIA
+GABRIEL H
+DOMICILI0
+AV REFORMA SUR
+CLAVE DE ELECTOR GMGRGB56042730M100
+CURP ${CURP}
+LOCALIDAD 0001 SECCIÓN VIGENCIA
+2015 03 0456 2024 - 2034`
+  const r = parseCredencial(t, '', 2026)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+  assert.equal(r.seccion, 456)
+  assert.equal(r.vigencia, 2034)
+})
+
+test('limpia ruido al final de <<< en MRZ y soporta sexo F en línea 2', () => {
+  const t = frente().replace('VIGENCIA 2030', '')
+  const rev = 'IDMEX1234567890<<0123456789012\n5604273F3312319MEX<<<<<<<<<<<0\nGOMEZ<GARCIA<<GABRIEL<<<<K<<C<'
+  const r = parseCredencial(t, rev, 2026)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+  assert.equal(r.vigencia, 2033)
+})
+
+test('zona de nombre sin encabezado NOMBRE y reparación de CURP con 1 confusión', () => {
+  const tClave = `CLAVE DE ELECTOR GMGRGB56042730M100\nCURP HEGG560427MVZRRLO4\nSECCIÓN 0456 VIGENCIA 2030`
+  const r = parseCredencial(tClave, '', 2026, { textoNombreZona: 'GOMEZ\nGARCIA\nGABRIEL\nSEXO M' })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+  assert.equal(r.curp, CURP)
+})
+
+test('nunca incluye CREDENCIAL PARA VOTAR ni INSTITUTO NACIONAL ELECTORAL en el nombre', () => {
+  const tClave = `CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`
+  const r = parseCredencial(tClave, '', 2026, {
+    textoNombreZona: 'INSTITUTO NACIONAL ELECTORAL\nCREDENCIAL PARA VOTAR\nGOMEZ\nGARCIA\nGABRIEL',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('motor geométrico 2D delimita nombre sin SEXO ni encabezado y alinea columnas de sección y vigencia', () => {
+  const w = 1000, h = 630
+  const palabras: PalabraOcr[] = [
+    { texto: 'CREDENCIAL', x0: 280, y0: 55, x1: 430, y1: 80 },
+    { texto: 'PARA', x0: 440, y0: 55, x1: 510, y1: 80 },
+    { texto: 'VOTAR', x0: 520, y0: 55, x1: 610, y1: 80 },
+    { texto: 'NOMBRE', x0: 260, y0: 105, x1: 350, y1: 125 },
+    { texto: 'SEXO', x0: 760, y0: 110, x1: 820, y1: 130 },
+    { texto: 'H', x0: 830, y0: 110, x1: 850, y1: 130 },
+    { texto: 'GOMEZ', x0: 260, y0: 135, x1: 360, y1: 160 },
+    { texto: 'GARCIA', x0: 260, y0: 165, x1: 370, y1: 190 },
+    { texto: 'GABRIEL', x0: 260, y0: 195, x1: 380, y1: 220 },
+    { texto: 'DOMICILIO', x0: 260, y0: 245, x1: 390, y1: 270 },
+    { texto: 'SECCIÓN', x0: 520, y0: 510, x1: 620, y1: 530 },
+    { texto: 'VIGENCIA', x0: 710, y0: 510, x1: 830, y1: 530 },
+    { texto: '0812', x0: 525, y0: 540, x1: 595, y1: 565 },
+    { texto: '2023-2033', x0: 710, y0: 540, x1: 845, y1: 565 },
+  ]
+  const geo = extraerPorGeometria(palabras, w, h)
+  assert.equal(geo.seccion, 812)
+  assert.equal(geo.vigencia, 2033)
+  assert.ok(geo.nombreRect && geo.nombreRect.x + geo.nombreRect.w <= 0.88)
+  assert.ok(!geo.nombreTexto?.includes('SEXO'))
+  assert.ok(!geo.nombreTexto?.includes('VOTAR'))
+
+  const r = parseCredencial(
+    `CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}`,
+    '',
+    2026,
+    { textoNombreZona: geo.nombreTexto, seccionGeo: geo.seccion, vigenciaGeo: geo.vigencia },
+  )
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+  assert.equal(r.seccion, 812)
+  assert.equal(r.vigencia, 2033)
+})
+
+test('corrige dígitos dentro de nombres largos sin amputar letras finales ni cortar a la derecha de SEXO', () => {
+  const w = 1000, h = 630
+  const palabras: PalabraOcr[] = [
+    { texto: 'NOMBRE', x0: 250, y0: 100, x1: 350, y1: 120 },
+    { texto: 'SEXO', x0: 660, y0: 100, x1: 720, y1: 120 },
+    { texto: 'H', x0: 730, y0: 100, x1: 750, y1: 120 },
+    { texto: 'H3RNANDEZ', x0: 250, y0: 135, x1: 520, y1: 160 },
+    { texto: 'M0NDRAG0N', x0: 250, y0: 165, x1: 790, y1: 190 },
+    { texto: 'CARL0S', x0: 250, y0: 195, x1: 420, y1: 220 },
+    { texto: 'MART1N', x0: 435, y0: 195, x1: 815, y1: 220 },
+    { texto: 'DOMICILIO', x0: 250, y0: 245, x1: 390, y1: 270 },
+  ]
+  const geo = extraerPorGeometria(palabras, w, h)
+  const r = parseCredencial(
+    `CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`,
+    '',
+    2026,
+    { textoNombreZona: geo.nombreTexto },
+  )
+  assert.equal(r.nombre, 'CARLOS MARTIN HERNANDEZ MONDRAGON')
+})
+
+test('combina frente y reverso palabra por palabra sin acortar nombres completos', () => {
+  const t = `NOMBRE\nHERNANDEZ\nMONDRAGON\nALEJANDRO`
+  const revTrunc = 'IDMEX1234567890<<0123456789012\n5604273H3312319MEX<<<<<<<<<<<0\nHERNANDEZ<MONDRAGON<<ALEJAND<<'
+  const r1 = parseCredencial(t, revTrunc, 2026)
+  assert.equal(r1.nombre, 'ALEJANDRO HERNANDEZ MONDRAGON')
+
+  const tCorto = `NOMBRE\nHERNAN\nMONDR\nALEJAND`
+  const revCompleto = 'IDMEX1234567890<<0123456789012\n5604273H3312319MEX<<<<<<<<<<<0\nHERNANDEZ<MONDRAGON<<ALEJANDRO'
+  const r2 = parseCredencial(tCorto, revCompleto, 2026)
+  assert.equal(r2.nombre, 'ALEJANDRO HERNANDEZ MONDRAGON')
 })

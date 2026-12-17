@@ -43,8 +43,8 @@ export default function CamaraINE({ lado, onCapturar, onCerrar, onUsarGaleria }:
         audio: false,
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 2560 },
+          height: { ideal: 1440 },
         },
       })
       streamRef.current = stream
@@ -94,6 +94,17 @@ export default function CamaraINE({ lado, onCapturar, onCerrar, onUsarGaleria }:
     }
   }
 
+  const enfocar = async () => {
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (!track) return
+    try {
+      await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' } as MediaTrackConstraintSet] })
+      await track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] })
+    } catch {
+      /* el dispositivo controla el enfoque automáticamente */
+    }
+  }
+
   const tomarFoto = async () => {
     const video = videoRef.current
     const guide = guideRef.current
@@ -131,9 +142,9 @@ export default function CamaraINE({ lado, onCapturar, onCerrar, onUsarGaleria }:
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
 
       const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(b => (b ? resolve(b) : reject(new Error('No se pudo generar la imagen.'))), 'image/jpeg', 0.95),
+        canvas.toBlob(b => (b ? resolve(b) : reject(new Error('No se pudo generar la imagen.'))), 'image/png'),
       )
-      const archivo = new File([blob], `ine-${lado}-${Date.now()}.jpg`, { type: 'image/jpeg' })
+      const archivo = new File([blob], `ine-${lado}-${Date.now()}.png`, { type: 'image/png' })
       const previewUrl = URL.createObjectURL(blob)
       detener()
       onCapturar(archivo, previewUrl)
@@ -154,7 +165,7 @@ export default function CamaraINE({ lado, onCapturar, onCerrar, onUsarGaleria }:
         </button>
       </div>
 
-      <div className="cam-stage">
+      <div className="cam-stage" onClick={() => void enfocar()}>
         <video ref={videoRef} playsInline muted autoPlay className="cam-video" />
 
         {!error && (
