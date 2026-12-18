@@ -122,15 +122,15 @@ function sumaVentana(sat: Float64Array, stride: number, w: number, h: number, x:
  * estima la iluminación del fondo (borrando sombras y brillos desiguales) y entrega imagen limpia en modo
  * `shadow` (grises sobre blanco puro) o `sauvola` (binarización adaptativa por desviación local).
  */
-async function prepararImagen(bmp: ImageBitmap, region?: RegionNorm, modo: ModoPreproceso = 'shadow'): Promise<HTMLCanvasElement> {
+async function prepararImagen(bmp: ImageBitmap, region?: RegionNorm, modo: ModoPreproceso = 'shadow', objetivo = region ? 1950 : 2050): Promise<HTMLCanvasElement> {
   const sx = region ? Math.round(bmp.width * region.x) : 0
   const sy = region ? Math.round(bmp.height * region.y) : 0
   const sw = region ? Math.max(8, Math.round(bmp.width * region.w)) : bmp.width
   const sh = region ? Math.max(8, Math.round(bmp.height * region.h)) : bmp.height
 
+  // "objetivo" = lado mayor en píxeles con que se lee esa zona: más grande es más lento.
   const lado = Math.max(sw, sh)
-  const objetivo = region ? 1950 : 2050
-  const escala = Math.max(0.9, Math.min(3.8, objetivo / lado))
+  const escala = Math.max(0.5, Math.min(3.8, objetivo / lado))
   const w = Math.max(16, Math.round(sw * escala))
   const h = Math.max(16, Math.round(sh * escala))
 
@@ -217,200 +217,178 @@ async function prepararImagen(bmp: ImageBitmap, region?: RegionNorm, modo: ModoP
   return canvas
 }
 
+interface ResultadoOcr {
+  text: string
+  /** Mismo texto, línea por línea, sin las palabras cortas de baja confianza (ruido del fondo). */
+  textoConfiable: string
+  palabras: PalabraOcr[]
+}
+
 async function reconocer(
   w: Worker,
   canvas: HTMLCanvasElement,
-  modo: '4' | '6' | '11',
+  modo: '4' | '6' | '7' | '11',
   whitelist = '',
   conBloques = false,
-): Promise<{ text: string; palabras: PalabraOcr[] }> {
+): Promise<ResultadoOcr> {
   await w.setParameters({
     tessedit_pageseg_mode: modo as never,
     tessedit_char_whitelist: whitelist,
   })
   const r = await w.recognize(canvas, undefined, conBloques ? { blocks: true, text: true } : { text: true })
   const palabras: PalabraOcr[] = []
+  const lineas: string[] = []
   const page = r.data as Page
   if (conBloques && page.blocks) {
     for (const b of page.blocks) {
       for (const p of b.paragraphs ?? []) {
         for (const l of p.lines ?? []) {
+          const buenas: string[] = []
           for (const wd of l.words ?? []) {
-            palabras.push({
-              texto: wd.text,
-              x0: wd.bbox.x0,
-              y0: wd.bbox.y0,
-              x1: wd.bbox.x1,
-              y1: wd.bbox.y1,
-              conf: wd.confidence,
-            })
+            palabras.push({ texto: wd.text, x0: wd.bbox.x0, y0: wd.bbox.y0, x1: wd.bbox.x1, y1: wd.bbox.y1, conf: wd.confidence })
+            const corta = wd.text.replace(/[^\p{L}\p{N}]/gu, '').length <= 3
+            if (wd.confidence >= (corta ? 70 : 45)) buenas.push(wd.text)
           }
+          if (buenas.length) lineas.push(buenas.join(' '))
         }
       }
     }
   }
-  return { text: r.data.text, palabras }
+  return { text: r.data.text, textoConfiable: conBloques ? lineas.join('\n') : r.data.text, palabras }
 }
 
 export type Progreso = (etapa: string, fraccion: number) => void
 
-/** Lee frente (detección geométrica + zoom por zonas libres de sombras) y reverso MRZ. */
-export async function leerCredencial(frente: File, reverso: File | null, progreso: Progreso): Promise<LecturaCredencial> {
+export interface OpcionesLectura {
+  /** Secciones del catálogo: una sección leída que no esté aquí se marca para revisar. */
+  seccionesValidas?: ReadonlySet<number>
+}
+
+// Zona del número de sección cuando no se encontró la etiqueta (credencial encuadrada en el marco).
+const ZONA_SECCION_FIJA: RegionNorm = { x: 0.50, y: 0.84, w: 0.20, h: 0.15 }
+const DIGITOS = '0123456789'
+const ALFANUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 :.-'
+
+/** Lee frente (detección geométrica + zoom por zonas) y reverso MRZ. */
+export async function leerCredencial(
+  frente: File,
+  reverso: File | null,
+  progreso: Progreso,
+  opciones: OpcionesLectura = {},
+): Promise<LecturaCredencial> {
   progreso('Preparando el motor de lectura…', 0.02)
   const w = await obtenerMotor()
 
   const bmpFrente = await createImageBitmap(frente, { imageOrientation: 'from-image' })
   const bmpReverso = reverso ? await createImageBitmap(reverso, { imageOrientation: 'from-image' }) : null
 
+  const zonas = { textoNombreZona: '', textoPieZona: '', textoSeccionDigitos: '' }
+  let textoFrente = ''
+  let textoReverso = ''
+  let geo: ReturnType<typeof extraerPorGeometria> = {}
+  const interpretar = (nombreZona = zonas.textoNombreZona, rev = textoReverso) => parseCredencial(textoFrente, rev, undefined, {
+    textoNombreZona: nombreZona,
+    textoPieZona: zonas.textoPieZona,
+    textoSeccionDigitos: zonas.textoSeccionDigitos,
+    seccionGeo: geo.seccion,
+    vigenciaGeo: geo.vigencia,
+    seccionesValidas: opciones.seccionesValidas,
+  })
+  const soloLetras = (s?: string) => (s ?? '').replace(/[^A-ZÁÉÍÓÚÜÑa-záéíóúüñ]/g, '').length
+
   try {
-    // 1) Escaneo global del frente con eliminación de sombras (PSM 11 + cajas 2D de palabras)
-    progreso('Detectando zonas y eliminando sombras…', 0.08)
-    const cFull = await prepararImagen(bmpFrente, undefined, 'shadow')
-    alProgreso = f => progreso('Analizando estructura de la INE…', 0.10 + f * 0.24)
+    // 1) Escaneo general del frente: ubica las etiquetas (NOMBRE, CLAVE, SECCIÓN…) por sus coordenadas.
+    progreso('Ubicando los datos de la credencial…', 0.06)
+    const cFull = await prepararImagen(bmpFrente, undefined, 'shadow', 1600)
+    alProgreso = f => progreso('Ubicando los datos de la credencial…', 0.08 + f * 0.27)
     const fullScan = await reconocer(w, cFull, '11', '', true)
+    geo = extraerPorGeometria(fullScan.palabras, cFull.width, cFull.height)
+    textoFrente = fullScan.text
+    zonas.textoNombreZona = geo.nombreTexto ?? ''
 
-    const geo = extraerPorGeometria(fullScan.palabras, cFull.width, cFull.height)
-    let textoNombreZona = geo.nombreTexto ?? ''
-    let textoFrente = fullScan.text
-    let textoPieZona = ''
-    let textoReverso = ''
-
-    // 2) Re-lectura en alta resolución del recuadro amplio del NOMBRE (sin recortar lados derechos de apellidos/nombres)
-    const rectNom = geo.nombreRect ?? { x: 0.22, y: 0.16, w: 0.65, h: 0.29 }
-    const cNom = await prepararImagen(bmpFrente, rectNom, 'shadow')
-    alProgreso = f => progreso('Leyendo nombre…', 0.34 + f * 0.12)
-    const nomShadow = (await reconocer(w, cNom, '6')).text
-
-    const cNomNat = await prepararImagen(bmpFrente, rectNom, 'natural')
-    alProgreso = f => progreso('Confirmando nombre completo…', 0.46 + f * 0.08)
-    const nomNatural = (await reconocer(w, cNomNat, '4')).text
-
-    const soloLetras = (s?: string) => (s ?? '').replace(/[^A-ZÁÉÍÓÚÜÑa-záéíóúüñ]/g, '').length
-    const candidatosNom = [nomShadow, nomNatural, textoNombreZona]
-    let lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-      textoNombreZona: nomShadow || textoNombreZona,
-      textoPieZona,
-      seccionGeo: geo.seccion,
-      vigenciaGeo: geo.vigencia,
-    })
-
-    if (!lectura.nombre || lectura.dudosos.includes('nombre') || soloLetras(lectura.nombre) < 14) {
-      const cNomSau = await prepararImagen(bmpFrente, rectNom, 'sauvola')
-      candidatosNom.push((await reconocer(w, cNomSau, '6')).text)
+    // 2) Sección: lectura dedicada, solo dígitos, del número que está debajo de la etiqueta.
+    //    Tres tratamientos de imagen (el recorte es chico, es rápido): se decide por mayoría y por catálogo.
+    const rectSecValor = geo.seccionValorRect ?? ZONA_SECCION_FIJA
+    const lecturasSec: string[] = []
+    for (const [i, modo] of (['shadow', 'natural', 'sauvola'] as const).entries()) {
+      const cSec = await prepararImagen(bmpFrente, rectSecValor, modo, 900)
+      alProgreso = f => progreso('Leyendo la sección…', 0.35 + (i + f) * 0.02)
+      lecturasSec.push((await reconocer(w, cSec, '7', DIGITOS)).text.replace(/\s+/g, ' ').trim())
     }
+    zonas.textoSeccionDigitos = lecturasSec.join('\n')
 
-    let mejorTextoNombre = nomShadow || textoNombreZona
+    // 3) Nombre en alta resolución, descartando palabras cortas de baja confianza (ruido del fondo).
+    const rectNom = geo.nombreRect ?? { x: 0.22, y: 0.16, w: 0.65, h: 0.29 }
+    const cNom = await prepararImagen(bmpFrente, rectNom, 'shadow', 1500)
+    alProgreso = f => progreso('Leyendo el nombre…', 0.40 + f * 0.14)
+    const nom = await reconocer(w, cNom, '6', '', true)
+    const candidatosNom = [nom.textoConfiable, geo.nombreTexto ?? '', nom.text]
+    let lectura = interpretar(nom.textoConfiable || zonas.textoNombreZona)
+    let mejorTextoNombre = nom.textoConfiable || zonas.textoNombreZona
+
+    if (!lectura.nombre || lectura.dudosos.includes('nombre') || soloLetras(lectura.nombre) < 12) {
+      const cNomNat = await prepararImagen(bmpFrente, rectNom, 'natural', 1500)
+      alProgreso = f => progreso('Confirmando el nombre…', 0.54 + f * 0.08)
+      candidatosNom.push((await reconocer(w, cNomNat, '6', '', true)).textoConfiable)
+    }
     for (const candTexto of candidatosNom) {
       if (!candTexto) continue
-      const cand = parseCredencial(textoFrente, textoReverso, undefined, {
-        textoNombreZona: candTexto,
-        textoPieZona,
-        seccionGeo: geo.seccion,
-        vigenciaGeo: geo.vigencia,
-      })
+      const cand = interpretar(candTexto)
       if (!cand.nombre) continue
       const candOk = !cand.dudosos.includes('nombre')
       const lectOk = Boolean(lectura.nombre) && !lectura.dudosos.includes('nombre')
       const mejorCerteza = !lectura.nombre || (candOk && !lectOk)
-      // Si ambos tienen la misma certeza, elige el que conserve más palabras/letras completas (no acortadas)
-      const mismaCertezaMasCompleto =
-        candOk === lectOk &&
-        (soloLetras(cand.nombre) > soloLetras(lectura.nombre) ||
-          cand.nombre.split(/\s+/).length > (lectura.nombre?.split(/\s+/).length ?? 0))
-      if (mejorCerteza || mismaCertezaMasCompleto) {
-        mejorTextoNombre = candTexto
-        lectura = cand
-      }
+      const mismaCertezaMasCompleto = candOk === lectOk && soloLetras(cand.nombre) > soloLetras(lectura.nombre)
+      if (mejorCerteza || mismaCertezaMasCompleto) { mejorTextoNombre = candTexto; lectura = cand }
     }
-    textoNombreZona = mejorTextoNombre
+    zonas.textoNombreZona = mejorTextoNombre
 
-    // 3) Re-lectura focalizada de CLAVE DE ELECTOR y CURP con lista blanca alfanumérica
-    if (!lectura.claveElector || !lectura.curp || lectura.dudosos.includes('claveElector') || lectura.dudosos.includes('curp')) {
+    // 4) Clave de elector y CURP con lista blanca alfanumérica, solo si hizo falta.
+    const faltaClave = () => !lectura.claveElector || !lectura.curp || lectura.dudosos.includes('claveElector') || lectura.dudosos.includes('curp')
+    if (faltaClave()) {
       const rectClave = geo.claveRect ?? { x: 0.21, y: 0.48, w: 0.68, h: 0.36 }
-      const cClave = await prepararImagen(bmpFrente, rectClave, 'shadow')
-      alProgreso = f => progreso('Leyendo clave de elector y CURP…', 0.48 + f * 0.14)
-      textoFrente += '\n' + (await reconocer(w, cClave, '6', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 :.-')).text
-      lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-        textoNombreZona,
-        textoPieZona,
-        seccionGeo: geo.seccion,
-        vigenciaGeo: geo.vigencia,
-      })
-
-      if (!lectura.claveElector || !lectura.curp || lectura.dudosos.includes('claveElector') || lectura.dudosos.includes('curp')) {
-        const cClaveSau = await prepararImagen(bmpFrente, rectClave, 'sauvola')
-        textoFrente += '\n' + (await reconocer(w, cClaveSau, '6', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 :.-')).text
-        lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-          textoNombreZona,
-          textoPieZona,
-          seccionGeo: geo.seccion,
-          vigenciaGeo: geo.vigencia,
-        })
+      const cClave = await prepararImagen(bmpFrente, rectClave, 'shadow', 1600)
+      alProgreso = f => progreso('Leyendo clave de elector y CURP…', 0.62 + f * 0.10)
+      textoFrente += '\n' + (await reconocer(w, cClave, '6', ALFANUM)).text
+      lectura = interpretar()
+      if (faltaClave()) {
+        const cClaveSau = await prepararImagen(bmpFrente, rectClave, 'sauvola', 1600)
+        alProgreso = f => progreso('Confirmando clave de elector y CURP…', 0.72 + f * 0.06)
+        textoFrente += '\n' + (await reconocer(w, cClaveSau, '6', ALFANUM)).text
+        lectura = interpretar()
       }
     }
 
-    // 4) Re-lectura focalizada de SECCIÓN y VIGENCIA con Sauvola
-    if (!lectura.seccion || !lectura.vigencia || lectura.dudosos.includes('vigencia')) {
-      const rectPie = { x: 0.42, y: 0.70, w: 0.57, h: 0.29 }
-      const cPie = await prepararImagen(bmpFrente, rectPie, 'sauvola')
-      alProgreso = f => progreso('Leyendo sección y vigencia…', 0.63 + f * 0.10)
-      textoPieZona = (await reconocer(w, cPie, '6')).text
-      lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-        textoNombreZona,
-        textoPieZona,
-        seccionGeo: geo.seccion,
-        vigenciaGeo: geo.vigencia,
-      })
-
-      if (!lectura.seccion && geo.seccionRect) {
-        const cSec = await prepararImagen(bmpFrente, geo.seccionRect, 'sauvola')
-        textoPieZona += '\n' + (await reconocer(w, cSec, '6', 'SECCION0123456789 ')).text
-      }
-      if (!lectura.vigencia && geo.vigenciaRect) {
-        const cVig = await prepararImagen(bmpFrente, geo.vigenciaRect, 'sauvola')
-        textoPieZona += '\n' + (await reconocer(w, cVig, '6', 'VIGENCIA0123456789- ')).text
-      }
-      lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-        textoNombreZona,
-        textoPieZona,
-        seccionGeo: geo.seccion,
-        vigenciaGeo: geo.vigencia,
-      })
+    // 5) Vigencia (y sección de respaldo) en el pie de la credencial, solo si hizo falta.
+    if (!lectura.seccion || !lectura.vigencia || lectura.dudosos.includes('vigencia') || lectura.dudosos.includes('seccion')) {
+      const cPie = await prepararImagen(bmpFrente, { x: 0.42, y: 0.70, w: 0.57, h: 0.29 }, 'sauvola', 1400)
+      alProgreso = f => progreso('Leyendo sección y vigencia…', 0.78 + f * 0.06)
+      zonas.textoPieZona = (await reconocer(w, cPie, '6')).text
+      lectura = interpretar()
     }
 
-    // 5) Reverso MRZ (prueba shadow primero, luego Sauvola/natural si faltó vigencia o el nombre quedó corto/dudoso)
+    // 6) Reverso: zona de lectura mecánica (fecha de nacimiento, sexo, vigencia y nombre).
     if (bmpReverso) {
-      progreso('Preparando el reverso…', 0.76)
-      const cMrz = await prepararImagen(bmpReverso, { x: 0.01, y: 0.58, w: 0.98, h: 0.41 }, 'shadow')
-      alProgreso = f => progreso('Leyendo código del reverso…', 0.78 + f * 0.14)
+      progreso('Preparando el reverso…', 0.84)
+      const cMrz = await prepararImagen(bmpReverso, { x: 0.01, y: 0.58, w: 0.98, h: 0.41 }, 'shadow', 1600)
+      alProgreso = f => progreso('Leyendo código del reverso…', 0.85 + f * 0.12)
       textoReverso = (await reconocer(w, cMrz, '6', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<')).text
-      lectura = parseCredencial(textoFrente, textoReverso, undefined, {
-        textoNombreZona,
-        textoPieZona,
-        seccionGeo: geo.seccion,
-        vigenciaGeo: geo.vigencia,
-      })
-
-      if (!lectura.vigencia || !lectura.nombre || lectura.dudosos.includes('nombre') || soloLetras(lectura.nombre) < 14) {
-        const cMrzSau = await prepararImagen(bmpReverso, { x: 0.01, y: 0.60, w: 0.98, h: 0.39 }, 'sauvola')
+      lectura = interpretar()
+      if (!lectura.vigencia || !lectura.nombre || lectura.dudosos.includes('nombre')) {
+        const cMrzSau = await prepararImagen(bmpReverso, { x: 0.01, y: 0.60, w: 0.98, h: 0.39 }, 'sauvola', 1600)
         const revSau = (await reconocer(w, cMrzSau, '6', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<')).text
-        const candSau = parseCredencial(textoFrente, revSau, undefined, {
-          textoNombreZona,
-          textoPieZona,
-          seccionGeo: geo.seccion,
-          vigenciaGeo: geo.vigencia,
-        })
+        const candSau = interpretar(undefined, revSau)
         const mejoraNombre = candSau.nombre && (
           (!candSau.dudosos.includes('nombre') && lectura.dudosos.includes('nombre')) ||
           (candSau.dudosos.includes('nombre') === lectura.dudosos.includes('nombre') && soloLetras(candSau.nombre) > soloLetras(lectura.nombre))
         )
-        if (lecturaCompleta(candSau) || (candSau.vigencia && !lectura.vigencia) || mejoraNombre) {
-          lectura = candSau
-        }
+        if (lecturaCompleta(candSau) || (candSau.vigencia && !lectura.vigencia) || mejoraNombre) { textoReverso = revSau; lectura = candSau }
       }
     }
 
     progreso('Listo', 1)
+    // Solo en desarrollo: deja a la mano lo que leyó cada zona para depurar.
+    if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__ocrDebug = { geo, zonas, textoFrente, textoReverso }
     return lectura
   } finally {
     bmpFrente.close()

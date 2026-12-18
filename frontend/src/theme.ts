@@ -3,7 +3,35 @@
 // Los colores de la interfaz (botones, fondos) viven en styles.css.
 import type { Etiqueta, EventValue, Partido, Workspace } from './types'
 
+/** Tono base de la interfaz: decide los colores de gráficas y mapa. */
 export type Modo = 'claro' | 'oscuro'
+
+/** Tema que elige la persona. "auto" sigue al teléfono; cada tema tiene un tono base claro u oscuro. */
+export type Tema = 'auto' | 'claro' | 'oscuro' | 'sol' | 'calido' | 'medianoche' | 'oceano'
+
+export interface InfoTema {
+  id: Tema
+  nombre: string
+  desc: string
+  /** Tono base, o null si depende del teléfono. */
+  tono: Modo | null
+  /** Colores para la muestra del selector: fondo, tarjeta, texto, acento. */
+  muestra: [string, string, string, string]
+}
+
+export const TEMAS: InfoTema[] = [
+  { id: 'auto', nombre: 'Automático', desc: 'Igual que tu teléfono', tono: null, muestra: ['#eef1f0', '#171d1c', '#0e1b2e', '#2a78d6'] },
+  { id: 'claro', nombre: 'Clásico', desc: 'Claro y limpio', tono: 'claro', muestra: ['#eef1f0', '#fbfcfb', '#0e1b2e', '#184f95'] },
+  { id: 'oscuro', nombre: 'Oscuro', desc: 'Descansa la vista', tono: 'oscuro', muestra: ['#0e1312', '#171d1c', '#ecf0ee', '#86b6ef'] },
+  { id: 'sol', nombre: 'Pleno sol', desc: 'Máximo contraste para la calle', tono: 'claro', muestra: ['#ffffff', '#ffffff', '#000000', '#0b3d91'] },
+  { id: 'calido', nombre: 'Cálido', desc: 'Tonos de papel, suave', tono: 'claro', muestra: ['#f3ece0', '#fbf6ee', '#3b2a1a', '#a0522d'] },
+  { id: 'medianoche', nombre: 'Medianoche', desc: 'Negro puro, ahorra batería', tono: 'oscuro', muestra: ['#000000', '#0b0f17', '#e8edf5', '#5b9cff'] },
+  { id: 'oceano', nombre: 'Océano', desc: 'Azul profundo', tono: 'oscuro', muestra: ['#0a1a2b', '#10263d', '#e3eef9', '#4fd1c5'] },
+]
+
+export function esTema(v: unknown): v is Tema {
+  return TEMAS.some(t => t.id === v)
+}
 
 export interface VizTheme {
   modo: Modo

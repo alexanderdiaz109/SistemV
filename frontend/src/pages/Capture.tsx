@@ -13,6 +13,14 @@ import { leerCredencial, precalentarOcr } from '../services/ocr/leerCredencial'
 import { lecturaVacia, type Campo } from '../services/ocr/parseCredencial'
 
 type Borrador = Omit<AsistentePendiente, 'opId' | 'capturadoEn'>
+// Catálogo de secciones guardado en el teléfono: la lectura lo usa para detectar una sección mal leída,
+// también sin conexión. Son números públicos de la cartografía electoral, no datos personales.
+const CLAVE_CATALOGO = 'vot.catalogoSecciones'
+function catalogoGuardado(): Set<number> {
+  try { return new Set((JSON.parse(localStorage.getItem(CLAVE_CATALOGO) ?? '[]') as unknown[]).filter((n): n is number => typeof n === 'number')) }
+  catch { return new Set() }
+}
+
 const vacio = (eventoId: string, por: string): Borrador => ({ eventoId, nombre: '', claveElector: '', curp: '', seccion: 0, vigencia: 0, consentimiento: false, registradoPor: por })
 
 function Marco({
@@ -127,6 +135,21 @@ export default function Capture() {
   // Con conexión, deja listo el motor de lectura para que después funcione también sin red.
   useEffect(() => { if (navigator.onLine) precalentarOcr() }, [])
 
+  // El mensaje sale arriba de la tarjeta y el botón está abajo: sin desplazarlo, parece que "no pasa nada".
+  const msgRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => { if (msg) msgRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, [msg])
+
+  const [catalogo, setCatalogo] = useState<Set<number>>(catalogoGuardado)
+  useEffect(() => {
+    if (!navigator.onLine) return
+    api.numerosDeSeccion()
+      .then(nums => {
+        localStorage.setItem(CLAVE_CATALOGO, JSON.stringify(nums))
+        setCatalogo(new Set(nums))
+      })
+      .catch(() => { /* se usa el catálogo guardado */ })
+  }, [])
+
   if (loading) return <p className="muted">Cargando…</p>
   if (!evento) return <Vacio titulo="Ese evento no existe"><Link to="/eventos">Volver a eventos</Link></Vacio>
   if (!puedeCapturar(evento)) {
@@ -160,7 +183,9 @@ export default function Capture() {
     setMsg(null)
     setLeyendo({ etapa: 'Preparando…', fraccion: 0 })
     try {
-      const l = await leerCredencial(archivoFrente, archivoReverso, (etapa, fraccion) => setLeyendo({ etapa, fraccion }))
+      const l = await leerCredencial(archivoFrente, archivoReverso, (etapa, fraccion) => setLeyendo({ etapa, fraccion }), {
+        seccionesValidas: catalogo.size ? catalogo : undefined,
+      })
       if (lecturaVacia(l)) {
         setMsg({ tipo: 'bad', texto: 'No se pudo leer la credencial. Repite la foto encuadrando bien la INE dentro del marco, sin reflejos, o captura los datos a mano.' })
         return
@@ -184,6 +209,8 @@ export default function Capture() {
     if (!validaVigencia(b.vigencia)) e.vigencia = 'La credencial está vencida o el año no es válido.'
     if (!b.consentimiento) e.consentimiento = 'Necesitas el consentimiento de la persona para registrarla.'
     setErrores(e)
+    // Lleva a la persona al primer dato con error (puede estar fuera de la vista).
+    if (Object.keys(e).length) requestAnimationFrame(() => document.querySelector('.err')?.closest('label, .field')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     return Object.keys(e).length === 0
   }
 
@@ -232,11 +259,13 @@ export default function Capture() {
 
   return (
     <>
-      <p style={{ marginBottom: 12, textAlign: 'center' }}><Link to="/eventos" style={{ textDecoration: 'none' }}><ArrowLeft size={14} style={{ verticalAlign: -2 }} /> Volver a eventos</Link></p>
       <div className="capture-grid">
       <div className="phone">
         <div className="phone-h">
-          <span className="t">{evento.nombre}</span>
+          <span className="t">
+            <Link to="/eventos" className="phone-back" aria-label="Volver a eventos" title="Volver a eventos"><ArrowLeft size={18} /></Link>
+            {evento.nombre}
+          </span>
           <span className="s">
             <span>{evento.lugar} · {evento.hora}</span>
             <span className="pill-net">{enLinea ? 'En línea' : <><WifiOff size={11} />Sin conexión</>}{pendientes > 0 && ` · ${pendientes} en cola`}</span>
@@ -248,7 +277,7 @@ export default function Capture() {
             <small className="num">{registrados?.length ?? 0} registrados</small>
           </div>
           <div className="steps" aria-label={`Paso ${paso + 1} de 3`}>{PASOS.map((p, i) => <div key={p} className={i <= paso ? 'on' : ''}><i />{p}</div>)}</div>
-          {msg && <div className={`msg ${msg.tipo}`} role="status">{msg.texto}</div>}
+          {msg && <div ref={msgRef} className={`msg ${msg.tipo}`} role="status">{msg.texto}</div>}
 
           {paso === 0 && (<>
             <Marco
@@ -259,8 +288,18 @@ export default function Capture() {
               onRepetir={() => { setArchivoFrente(null); setFrente(null) }}
             />
             <small className="muted">La foto se queda en tu teléfono: solo se usa para leer los datos y no se envía.</small>
-            <button className="btn primary block" disabled={!frente} onClick={() => setPaso(1)}>Continuar con el reverso</button>
-            <button className="btn ghost" onClick={() => setPaso(2)}>Capturar los datos a mano</button>
+            {leyendo ? (
+              <div className="leyendo" role="status" aria-live="polite">
+                <strong>{leyendo.etapa}</strong>
+                <div className="barra"><i style={{ width: `${Math.round(leyendo.fraccion * 100)}%` }} /></div>
+                <small>La primera lectura puede tardar un poco más mientras se prepara el motor.</small>
+              </div>
+            ) : (<>
+              {/* El frente basta casi siempre; el reverso solo ayuda a confirmar el nombre y la vigencia. */}
+              <button className="btn primary block" disabled={!archivoFrente} onClick={leer}><ScanText size={17} />{archivoReverso ? 'Leer datos de la INE' : 'Leer datos con el frente'}</button>
+              <button className="btn block" disabled={!frente} onClick={() => setPaso(1)}>{archivoReverso ? 'Cambiar foto del reverso' : 'Agregar el reverso (más exacto)'}</button>
+              <button className="btn ghost" onClick={() => setPaso(2)}>Capturar los datos a mano</button>
+            </>)}
           </>)}
 
           {paso === 1 && (<>

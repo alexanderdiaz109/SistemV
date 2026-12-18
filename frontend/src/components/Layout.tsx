@@ -1,56 +1,105 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
-import { CalendarDays, ChevronsLeft, ChevronsRight, KeyRound, LayoutDashboard, LogOut, Map, Moon, ShieldCheck, Sun, UserCog, Users } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { CalendarDays, ChevronsLeft, ChevronsRight, CircleUser, LayoutDashboard, Map, UserCog, Users } from 'lucide-react'
 import { NOMBRE_ROL, useSesion, type Permiso } from '../services/session'
-import { api } from '../services/api'
-import { fechaLarga, iniciales } from '../services/format'
-import { Modal, PasswordInput } from './ui'
+import { iniciales } from '../services/format'
 import StitchMark from './StitchMark'
 
-const NAV: { to: string; label: string; icon: typeof Map; perm: Permiso }[] = [
+type Modulo = { to: string; label: string; icon: typeof Map; perm: Permiso | null }
+
+const NAV: Modulo[] = [
   { to: '/', label: 'Resumen', icon: LayoutDashboard, perm: 'dashboard' },
   { to: '/eventos', label: 'Eventos', icon: CalendarDays, perm: 'eventos:capturar' },
   { to: '/mapa', label: 'Mapa', icon: Map, perm: 'mapa' },
   { to: '/personas', label: 'Personas', icon: Users, perm: 'personas' },
   { to: '/usuarios', label: 'Usuarios', icon: UserCog, perm: 'usuarios' },
+  { to: '/perfil', label: 'Perfil', icon: CircleUser, perm: null },
 ]
 
-function Controles({ tip = false, onCambiarPass }: { tip?: boolean; onCambiarPass: () => void }) {
-  const { modo, setModo, usuario, logout } = useSesion()
+/** Módulo activo según la ruta ("/eventos/123/captura" pertenece a Eventos). */
+function indiceActivo(mods: Modulo[], ruta: string): number {
+  let mejor = -1, largo = -1
+  mods.forEach((m, i) => {
+    const coincide = m.to === '/' ? ruta === '/' : ruta === m.to || ruta.startsWith(m.to + '/')
+    if (coincide && m.to.length > largo) { mejor = i; largo = m.to.length }
+  })
+  return Math.max(0, mejor)
+}
+
+/**
+ * Barra inferior del celular, como una rueda: el módulo actual queda siempre en el círculo del centro
+ * y los demás se acomodan a los lados en orden circular, más chicos y tenues hacia las orillas.
+ * Al elegir otro, todos se deslizan con un pequeño rebote. Se ven hasta 5; con más, el resto
+ * entra desde la orilla al girar. Con menos de 5 (p. ej. capturista) los módulos quedan fijos
+ * y es el círculo el que se mueve al elegido.
+ */
+function NavMovil({ mods }: { mods: Modulo[] }) {
+  const { pathname } = useLocation()
+  const n = mods.length
+  const activo = indiceActivo(mods, pathname)
+  const gira = n >= 5
+  const visibles = gira ? 5 : n
+  const lado = Math.floor(visibles / 2)
+
+  // Posición de cada módulo respecto al centro (-2…+2 a la vista; fuera de ese rango, escondido en la orilla).
+  const posicion = (i: number) => {
+    if (!gira) return i - (n - 1) / 2
+    let d = (((i - activo) % n) + n) % n
+    if (d > n / 2) d -= n
+    return d
+  }
+  const posActivo = posicion(activo)
+
+  // Un módulo que da la vuelta (de una orilla a la otra) no debe cruzar la barra: cambia de lado sin animación.
+  const anterior = useRef<number[]>([])
+  const posiciones = mods.map((_, i) => posicion(i))
+  useEffect(() => { anterior.current = posiciones })
+
   return (
-    <>
-      <button
-        className="icon-btn"
-        onClick={onCambiarPass}
-        aria-label="Cambiar contraseña"
-        {...(tip ? { 'data-tip': 'Cambiar contraseña' } : { title: 'Cambiar contraseña' })}
-      >
-        <KeyRound size={18} />
-      </button>
-      <button
-        className="icon-btn"
-        onClick={() => setModo(modo === 'claro' ? 'oscuro' : 'claro')}
-        aria-label={modo === 'claro' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
-        {...(tip ? { 'data-tip': modo === 'claro' ? 'Modo oscuro' : 'Modo claro' } : { title: usuario })}
-      >
-        {modo === 'claro' ? <Moon size={18} /> : <Sun size={18} />}
-      </button>
-      <button className="icon-btn" onClick={() => void logout()} aria-label="Cerrar sesión" {...(tip ? { 'data-tip': 'Cerrar sesión' } : { title: 'Cerrar sesión' })}>
-        <LogOut size={18} />
-      </button>
-    </>
+    <nav className="nav-movil" aria-label="Principal" style={{ ['--slot' as string]: `${100 / visibles}%` }}>
+      <span className="nm-carril" style={{ ['--pos' as string]: posActivo }} aria-hidden="true">
+        <span key={activo} className="nm-burbuja" />
+      </span>
+      {mods.map((m, i) => {
+        const pos = posiciones[i]
+        const dist = Math.abs(pos - posActivo)
+        const antes = anterior.current[i]
+        const salto = antes !== undefined && Math.abs(antes - pos) > lado + 1
+        const oculto = Math.abs(pos) > lado
+        const centro = i === activo
+        return (
+          <NavLink
+            key={m.to}
+            to={m.to}
+            end={m.to === '/'}
+            aria-label={m.label}
+            aria-current={centro ? 'page' : undefined}
+            tabIndex={oculto ? -1 : undefined}
+            aria-hidden={oculto || undefined}
+            onClick={() => { if (!centro) navigator.vibrate?.(8) }}
+            className={`nm-item${centro ? ' centro' : ''}${salto ? ' salto' : ''}${oculto ? ' oculto' : ''}`}
+            style={{ ['--pos' as string]: pos, ['--dist' as string]: Math.min(dist, 3) }}
+          >
+            <span className="nm-ico"><m.icon size={22} strokeWidth={centro ? 2.3 : 2} /></span>
+            <span className="nm-lbl">{m.label}</span>
+          </NavLink>
+        )
+      })}
+    </nav>
   )
 }
 
 export default function Layout() {
-  const { workspace, rol, can, usuario } = useSesion()
+  const { rol, can, usuario } = useSesion()
   const [abierto, setAbierto] = useState(() => {
     try { return localStorage.getItem('vot_menu_abierto') === '1' } catch { return false }
   })
-  const [passAbierto, setPassAbierto] = useState(false)
   useEffect(() => {
     try { localStorage.setItem('vot_menu_abierto', abierto ? '1' : '0') } catch { /* sin almacenamiento */ }
   }, [abierto])
+
+  const mods = NAV.filter(n => n.perm === null || can(n.perm))
+  const principales = mods.filter(m => m.to !== '/perfil')
 
   return (
     <div className={`app ${abierto ? 'rail-open' : ''}`}>
@@ -68,89 +117,24 @@ export default function Layout() {
           {abierto ? <ChevronsLeft size={18} /> : <ChevronsRight size={18} />}
         </button>
         <nav className="nav" aria-label="Principal">
-          {NAV.filter(n => can(n.perm)).map(n => (
+          {principales.map(n => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'} aria-label={n.label} data-tip={n.label} className={({ isActive }) => (isActive ? 'active' : '')}>
               <n.icon size={24} /><span className="lbl">{n.label}</span>
             </NavLink>
           ))}
         </nav>
         <div className="rail-foot">
-          <div className="rail-user" data-tip={`${usuario} · ${NOMBRE_ROL[rol]}`}>
+          <NavLink to="/perfil" className={({ isActive }) => `rail-user${isActive ? ' active' : ''}`} aria-label="Perfil" data-tip={`Perfil · ${usuario}`}>
             <span className="rail-avatar" aria-hidden="true">{iniciales(usuario)}</span>
             <span className="lbl"><strong>{usuario}</strong><small>{NOMBRE_ROL[rol]}</small></span>
-          </div>
-          <Controles tip onCambiarPass={() => setPassAbierto(true)} />
+          </NavLink>
         </div>
       </aside>
       <div className="stage">
-        <header className="topbar">
-          <span className="date">{fechaLarga()}</span>
-          <div className="tb-right">
-            <div className="tb-controls"><Controles onCambiarPass={() => setPassAbierto(true)} /></div>
-            <div className="seg ws-switch" role="status" aria-label="Espacio de trabajo actual">
-              <span className="shield" title="Los datos de cada espacio están separados y no se cruzan">
-                <ShieldCheck size={14} />Datos separados
-              </span>
-              <span style={{ padding: '4px 10px', fontWeight: 600 }}>
-                {workspace === 'campana' ? 'Campaña' : 'Gobierno'}
-              </span>
-            </div>
-          </div>
-        </header>
+        {/* Sin barra superior: el espacio de trabajo (Campaña/Gobierno) se ve en el Perfil. */}
         <main className="page"><Outlet /></main>
       </div>
-      {passAbierto && <CambiarPasswordModal onClose={() => setPassAbierto(false)} />}
+      <NavMovil mods={mods} />
     </div>
-  )
-}
-
-function CambiarPasswordModal({ onClose }: { onClose: () => void }) {
-  const [actual, setActual] = useState('')
-  const [nueva, setNueva] = useState('')
-  const [confirma, setConfirma] = useState('')
-  const [error, setError] = useState('')
-  const [listo, setListo] = useState(false)
-
-  const enviar = async (e: FormEvent) => {
-    e.preventDefault()
-    setError('')
-    if (nueva.length < 8) return setError('La nueva contraseña debe tener al menos 8 caracteres.')
-    if (nueva !== confirma) return setError('Las contraseñas nuevas no coinciden.')
-    try {
-      await api.cambiarMiPassword(actual, nueva)
-      setListo(true)
-    } catch (err) {
-      setError((err as Error).message)
-    }
-  }
-
-  return (
-    <Modal title="Cambiar contraseña" onClose={onClose}>
-      {listo ? (
-        <div style={{ display: 'grid', gap: 14 }}>
-          <div className="msg ok">Contraseña actualizada correctamente.</div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" className="btn primary" onClick={onClose}>Cerrar</button>
-          </div>
-        </div>
-      ) : (
-        <form onSubmit={enviar} style={{ display: 'grid', gap: 14 }}>
-          <label className="field">Contraseña actual
-            <PasswordInput value={actual} onChange={e => setActual(e.target.value)} autoComplete="current-password" autoFocus required />
-          </label>
-          <label className="field">Contraseña nueva (mín. 8 caracteres)
-            <PasswordInput value={nueva} onChange={e => setNueva(e.target.value)} minLength={8} autoComplete="new-password" required />
-          </label>
-          <label className="field">Confirmar contraseña nueva
-            <PasswordInput value={confirma} onChange={e => setConfirma(e.target.value)} minLength={8} autoComplete="new-password" required />
-          </label>
-          {error && <div className="msg bad" role="alert">{error}</div>}
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" className="btn" onClick={onClose}>Cancelar</button>
-            <button className="btn primary">Actualizar contraseña</button>
-          </div>
-        </form>
-      )}
-    </Modal>
   )
 }

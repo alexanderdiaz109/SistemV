@@ -91,28 +91,54 @@ async def _registrar_visita_evento(cur: psycopg.AsyncCursor, evento_id: UUID, us
     )
 
 
-async def _verificar_alerta_aforo(cur: psycopg.AsyncCursor, evento_id: UUID) -> None:
-    """Genera una alerta única 'aforo_cercano' cuando un evento alcanza el % configurado."""
+async def _aviso_vigente(cur: psycopg.AsyncCursor) -> int:
+    """El aviso de privacidad vigente hoy (el más reciente). Sin aviso no se puede registrar a nadie."""
     await cur.execute(
         """
-        INSERT INTO ops.alertas (organizacion_id, evento_id, tipo, nivel, mensaje)
-        SELECT e.organizacion_id,
-               e.id,
-               'aforo_cercano'::ops.tipo_alerta,
-               'info'::ops.nivel_alerta,
-               format('%s ya alcanzó el %s%% de su aforo (%s de %s).', e.nombre, round(v.pct_aforo), v.asistentes, v.aforo)
-        FROM ops.eventos e
-        JOIN ops.v_aforo_evento v ON v.evento_id = e.id
-        LEFT JOIN app.parametros p ON p.organizacion_id = e.organizacion_id AND p.clave = 'alerta_aforo_pct'
-        WHERE e.id = %s
-          AND v.pct_aforo >= coalesce(p.valor, 80)
-          AND NOT EXISTS (
-            SELECT 1 FROM ops.alertas a
-            WHERE a.evento_id = e.id AND a.tipo = 'aforo_cercano'
-          )
-        """,
-        (evento_id,),
+        SELECT id FROM app.avisos_privacidad
+        WHERE vigente_desde <= current_date AND (vigente_hasta IS NULL OR vigente_hasta >= current_date)
+        ORDER BY vigente_desde DESC, id DESC
+        LIMIT 1
+        """
     )
+    row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "codigo": "sin_aviso_privacidad",
+                "mensaje": "No hay un aviso de privacidad vigente registrado, así que no se puede registrar a nadie. "
+                "El administrador debe darlo de alta (scripts/admin_tools.py registrar-aviso).",
+            },
+        )
+    return row["id"]
+
+
+# Alerta única 'aforo_cercano' por evento.
+# - En psycopg cada "%s" del texto es un parámetro (también dentro de comentarios SQL), así que los % de
+#   format() van escapados: "%%s" llega como %s y "%%%%" como %% (un % literal en format()).
+SQL_ALERTA_AFORO = """
+    INSERT INTO ops.alertas (organizacion_id, evento_id, tipo, nivel, mensaje)
+    SELECT e.organizacion_id,
+           e.id,
+           'aforo_cercano'::ops.tipo_alerta,
+           'info'::ops.nivel_alerta,
+           format('%%s ya alcanzó el %%s%%%% de su aforo (%%s de %%s).', e.nombre, round(v.pct_aforo), v.asistentes, v.aforo)
+    FROM ops.eventos e
+    JOIN ops.v_aforo_evento v ON v.evento_id = e.id
+    LEFT JOIN app.parametros p ON p.organizacion_id = e.organizacion_id AND p.clave = 'alerta_aforo_pct'
+    WHERE e.id = %s
+      AND v.pct_aforo >= coalesce(p.valor, 80)
+      AND NOT EXISTS (
+        SELECT 1 FROM ops.alertas a
+        WHERE a.evento_id = e.id AND a.tipo = 'aforo_cercano'
+      )
+"""
+
+
+async def _verificar_alerta_aforo(cur: psycopg.AsyncCursor, evento_id: UUID) -> None:
+    """Genera una alerta única 'aforo_cercano' cuando un evento alcanza el % configurado."""
+    await cur.execute(SQL_ALERTA_AFORO, (evento_id,))
 
 
 async def _fetch_evento_out(cur: psycopg.AsyncCursor, evento_id: UUID) -> EventoOut | None:
@@ -138,7 +164,7 @@ async def registrar_asistencia_en_cursor(
     clave_hash = cipher.blind_hash(clave_norm)
     curp_hash = cipher.blind_hash(curp_norm)
     capturado_en = body.capturado_en or datetime.now(timezone.utc)
-    aviso_id = body.aviso_id or settings.aviso_privacidad_id_default
+    aviso_id = body.aviso_id or await _aviso_vigente(cur)
 
     await cur.execute(
         """

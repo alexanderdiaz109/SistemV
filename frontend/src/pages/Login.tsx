@@ -1,9 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { ArrowRight, Landmark, Lock, Mail, Megaphone, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { useSesion } from '../services/session'
-import { PasswordInput, Seg } from '../components/ui'
+import { PasswordInput } from '../components/ui'
 import StitchMark from '../components/StitchMark'
 import type { Workspace } from '../types'
+
+const ESPACIOS: { value: Workspace; label: string; desc: string; icon: typeof Megaphone }[] = [
+  { value: 'campana', label: 'Campaña', desc: 'Eventos y simpatizantes', icon: Megaphone },
+  { value: 'gobierno', label: 'Gobierno', desc: 'Atención ciudadana', icon: Landmark },
+]
 
 export default function Login() {
   const { login, modo, setModo } = useSesion()
@@ -31,78 +36,84 @@ export default function Login() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20 }}>
-      <div className="panel" style={{ width: '100%', maxWidth: 420 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-          <div className="brand" style={{ padding: 0 }}><StitchMark /><b>Vot</b></div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setModo(modo === 'claro' ? 'oscuro' : 'claro')}
-            aria-label={modo === 'claro' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
-          >
-            {modo === 'claro' ? <Moon size={18} /> : <Sun size={18} />}
-          </button>
+    <div className="login">
+      <header className="login-hero">
+        <button
+          type="button"
+          className="login-modo"
+          onClick={() => setModo(modo === 'claro' ? 'oscuro' : 'claro')}
+          aria-label={modo === 'claro' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+        >
+          {modo === 'claro' ? <Moon size={18} /> : <Sun size={18} />}
+        </button>
+        <div className="login-marca">
+          <span className="login-logo"><StitchMark size={44} /></span>
+          <b>Vot</b>
         </div>
+        <p className="login-lema">Registro de asistentes en campo, rápido y seguro.</p>
+      </header>
 
-        <h1 className="display" style={{ fontSize: '1.65rem', marginBottom: 4 }}>Iniciar sesión</h1>
-        <p className="sub" style={{ marginBottom: 18 }}>
-          Cada espacio se conecta a su propia base de datos aislada.
-        </p>
+      <main className="login-hoja">
+        <h1 className="display">Bienvenido</h1>
+        <p className="sub">Entra con la cuenta que te dio tu administrador.</p>
 
-        <form onSubmit={enviar} style={{ display: 'grid', gap: 14 }}>
-          <div className="field">
-            Espacio de trabajo
-            <Seg<Workspace>
-              label="Espacio de trabajo"
-              value={workspace}
-              onChange={setWorkspace}
-              options={[
-                { value: 'campana', label: 'Campaña' },
-                { value: 'gobierno', label: 'Gobierno' },
-              ]}
-            />
-            <small style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-              <ShieldCheck size={14} />Los datos de Campaña y Gobierno nunca se cruzan.
-            </small>
-          </div>
+        <form onSubmit={enviar} className="login-form">
+          <fieldset className="login-espacios">
+            <legend>Espacio de trabajo</legend>
+            {ESPACIOS.map(e => (
+              <label key={e.value} className={`login-espacio${workspace === e.value ? ' on' : ''}`}>
+                <input type="radio" name="espacio" value={e.value} checked={workspace === e.value} onChange={() => setWorkspace(e.value)} />
+                <span className="le-ico"><e.icon size={20} /></span>
+                <span className="le-txt"><strong>{e.label}</strong><small>{e.desc}</small></span>
+              </label>
+            ))}
+          </fieldset>
 
-          <label className="field">
+          <label className="field login-campo">
             Correo
-            <input
-              type="email"
-              value={correo}
-              onChange={e => setCorreo(e.target.value)}
-              placeholder="usuario@ejemplo.mx"
-              autoComplete="email"
-              autoFocus
-              required
-            />
+            <span className="login-input">
+              <Mail size={18} className="li-ico" aria-hidden="true" />
+              <input
+                type="email"
+                value={correo}
+                onChange={e => setCorreo(e.target.value)}
+                placeholder="usuario@ejemplo.mx"
+                autoComplete="email"
+                inputMode="email"
+                required
+              />
+            </span>
           </label>
 
-          <label className="field">
+          <label className="field login-campo">
             Contraseña
-            <PasswordInput
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
+            <span className="login-input">
+              <Lock size={18} className="li-ico" aria-hidden="true" />
+              <PasswordInput
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                autoComplete="current-password"
+                placeholder="Tu contraseña"
+                required
+              />
+            </span>
           </label>
 
           {error && <div className="msg bad" role="alert">{error}</div>}
 
-          <button className="btn primary block" disabled={enviando}>
-            <Lock size={16} />{enviando ? 'Ingresando…' : 'Entrar'}
+          <button className="btn primary block login-entrar" disabled={enviando}>
+            {enviando ? <><span className="login-spin" aria-hidden="true" />Ingresando…</> : <>Entrar<ArrowRight size={18} /></>}
           </button>
         </form>
 
+        <p className="login-nota"><ShieldCheck size={14} />Los datos de Campaña y Gobierno están en bases separadas y nunca se cruzan.</p>
+
         {import.meta.env.DEV && (
-          <div className="msg warn" style={{ marginTop: 16, fontSize: '0.82rem' }}>
+          <div className="msg warn" style={{ marginTop: 4, fontSize: '0.82rem' }}>
             <strong>Entorno local (seed dev):</strong> <code>admin@ejemplo.mx</code>, <code>coord.centro@ejemplo.mx</code> o <code>cap01@ejemplo.mx</code> · clave <code>Demo1234!</code>
           </div>
         )}
-      </div>
+      </main>
     </div>
   )
 }

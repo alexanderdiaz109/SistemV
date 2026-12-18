@@ -103,8 +103,27 @@ function candidatos(
 
 const mejor = (c: Cand[]) => c.slice().sort((a, b) => a.sust - b.sust || b.bonus - a.bonus)[0]
 
-/** Intenta arreglar UNA sola confusión de caracteres para que el dígito verificador cuadre. */
-function repararCurp(curp: string): string | null {
+/** Fecha de nacimiento (AAMMDD) y sexo según la clave de elector, si la clave tiene formato válido. */
+function datosDeClave(clave?: string): { fecha: string; sexo: string } | null {
+  if (!clave || clave.length !== 18 || !claveFechaOk(clave)) return null
+  return { fecha: clave.slice(6, 12), sexo: clave[14] }
+}
+
+/**
+ * Intenta arreglar una CURP cuyo dígito verificador no cuadra.
+ * 1) Si la clave de elector (fuente independiente) trae otra fecha o sexo, prueba con los de la clave.
+ * 2) Busca UNA sola confusión de caracteres (O/0, I/1, S/5…) que haga cuadrar el dígito.
+ * 3) Recalcula el dígito verificador SOLO si la fecha y el sexo ya coinciden con la clave; si no, recalcularlo
+ *    escondería el error en otra posición (por ejemplo, un año mal leído).
+ */
+function repararCurp(curp: string, clave?: string): { curp: string; aviso: string } | null {
+  const dc = datosDeClave(clave)
+  if (dc && (curp.slice(4, 10) !== dc.fecha || (curp[10] !== dc.sexo && curp[10] !== 'X'))) {
+    const conClave = curp.slice(0, 4) + dc.fecha + (curp[10] === 'X' ? 'X' : dc.sexo) + curp.slice(11)
+    if (curpFechaOk(conClave) && curpConDigitoValido(conClave)) {
+      return { curp: conClave, aviso: 'La fecha de nacimiento de la CURP se corrigió con la clave de elector; compárala con la credencial.' }
+    }
+  }
   const hallazgos = new Set<string>()
   for (let i = 0; i < 17; i++) {
     const alt = ALTERNAS[curp[i]]
@@ -113,11 +132,14 @@ function repararCurp(curp: string): string | null {
     const aj = ajustar(prueba, PLANTILLA_CURP)
     if (aj && aj.sust === 0 && curpFechaOk(prueba) && curpConDigitoValido(prueba)) hallazgos.add(prueba)
   }
-  if (hallazgos.size === 1) return [...hallazgos][0]
+  if (hallazgos.size === 1) return { curp: [...hallazgos][0], aviso: 'La CURP se corrigió automáticamente; compárala con la credencial.' }
   if (hallazgos.size > 1) return null
-  // Solo si ninguna confusión 1-a-1 de letras/dígitos cuadró, intenta recalcular el dígito verificador.
-  const recalculado = curp.slice(0, 17) + digitoVerificadorCurp(curp.slice(0, 17))
-  if (recalculado !== curp && curpFechaOk(recalculado)) return recalculado
+  if (dc && curp.slice(4, 10) === dc.fecha && curp[10] === dc.sexo) {
+    const recalculado = curp.slice(0, 17) + digitoVerificadorCurp(curp.slice(0, 17))
+    if (recalculado !== curp && curpFechaOk(recalculado)) {
+      return { curp: recalculado, aviso: 'El último carácter de la CURP no se leyó bien y se recalculó; compárala con la credencial.' }
+    }
+  }
   return null
 }
 
@@ -154,8 +176,23 @@ function homoclaveSegunSiglo(curp: string, textoTodo: string, anioActual: number
 
 const ENCABEZADO_INE_RE = /(?:INSTITUT[O0]|NACI[O0]N[A4]L|ELECT[O0]R[A4]L|CREDEN[CG]I[A41IL]{1,2}|P[A4]R[A4]\s*V[O0]T[A4]R|V[O0]T[A4]R|REGISTR[O0]\s+FEDER[A4]L|EST[A4]D[O0]S\s+UNID[O0]S|MEXIC[A4]N[O0]S)/
 const RUIDO_NOMBRE = /^(?:H|M|X|DE|LA|EL|LOS|LAS|DEL|SEXO|EDAD|FECHA|NACIMIENTO|DOMICILIO|INE|MEXICO|MEXIC0|MEXICANOS|ESTADOS|UNIDOS|INSTITUTO|NACIONAL|ELECTORAL|CREDENCIAL|PARA|VOTAR|FEDERAL|ELECTORES|NOMBRE|APELLIDO|APELLIDOS|CLAVE|ELECTOR|CURP|ESTADO|MUNICIPIO|LOCALIDAD|SECCION|EMISION|VIGENCIA|REGISTRO|ANO)$/
-const STOP_NOMBRE = /D[O0]M[I1L]C[I1L][L1][I1]?[O0]|^\W*(?:C[A4]LLE|AV(?:ENIDA)?|BLVD|PRIV(?:ADA)?|PROL(?:ONGACION)?|FRACC|COL(?:ONIA)?|MZ|LT|C\.?\s*P\.?)\b|\b(?:CL[A4]VE|ELECT[O0]R|CURP|EST[A4]D[O0]|MUNICIP[I1][O0]|L[O0]C[A4]L[I1]D[A4]D|SECC[I1][O0]N|VIGENC[I1][A4]|EM[I1]S[I1][O0]N|REGISTR[O0])\b/
+const STOP_NOMBRE = /D[O0]M[I1L!|]C[I1LU!|][L1IU!|]{0,2}[O0Q]|^\W*(?:C[A4]LLE|AV(?:ENIDA)?|BLVD|PRIV(?:ADA)?|PROL(?:ONGACION)?|FRACC|COL(?:ONIA)?|MZ|LT|C\.?\s*P\.?)\b|\b(?:CL[A4]VE|ELECT[O0]R|CURP|EST[A4]D[O0]|MUNICIP[I1][O0]|L[O0]C[A4]L[I1]D[A4]D|SECC[I1][O0]N|VIGENC[I1][A4]|EM[I1]S[I1][O0]N|REGISTR[O0])\b/
 
+/** "DOMICILIO" leído con hasta 2 letras cambiadas (DOMICIUO, DOMICILJO, D0MICILI0…). */
+function pareceDomicilio(tok: string): boolean {
+  return tok.length >= 7 && tok.length <= 11 && tok.startsWith('D') && distancia(tok.replace(/0/g, 'O').replace(/1/g, 'I'), 'DOMICILIO') <= 2
+}
+/**
+ * La línea ya es el domicilio: la etiqueta, una palabra de dirección, "ENTRE" o un número de calle
+ * (2-3 dígitos que no son parte de una fecha, en una línea que no habla de fecha, sexo o edad).
+ */
+function esDomicilio(linea: string): boolean {
+  const n = norm(linea)
+  if (STOP_NOMBRE.test(n) || /\bENTRE\b/.test(n)) return true
+  if (n.split(/[^A-Z0-9]+/).some(pareceDomicilio)) return true
+  if (/FECHA|NACIM|SEXO|EDAD/.test(n)) return false
+  return /(?<![\/\d])\b\d{2,3}\b(?![\/\d])/.test(n)
+}
 function corrigeDigitosEnPalabra(tok: string): string {
   if (!/[A-ZÁÉÍÓÚÜÑ]/i.test(tok)) return tok
   return tok
@@ -173,7 +210,7 @@ function limpiaNombre(l: string): string {
   // Si la línea completa es parte del encabezado institucional o de otra sección, descártala de inmediato
   if (ENCABEZADO_INE_RE.test(n) || STOP_NOMBRE.test(n)) return ''
   const sinCola = l
-    .replace(/\b(?:SEXO|SEX[O0]|FECHA|NACIMIENTO|EDAD|ESTADO|MUNICIPIO|LOCALIDAD|DOMICILIO|D[O0]M[I1L]C[I1L][L1][I1][O0]|CLAVE|ELECTOR|CURP|REGISTRO|EMISION|VIGENCIA|SECCION|CREDENCIAL|PARA|VOTAR|INSTITUTO|NACIONAL|ELECTORAL)\b.*$/i, '')
+    .replace(/\b(?:SEXO|SEX[O0]|FECHA|NACIMIENTO|EDAD|ESTADO|MUNICIPIO|LOCALIDAD|DOMICILIO|D[O0]M[I1L!|]C[I1LU!|][L1IU!|]{0,2}[O0Q]|CLAVE|ELECTOR|CURP|REGISTRO|EMISION|VIGENCIA|SECCION|CREDENCIAL|PARA|VOTAR|INSTITUTO|NACIONAL|ELECTORAL)\b.*$/i, '')
     .replace(/\b\d{1,2}\s*[\/.\-]\s*\d{1,2}\s*[\/.\-]\s*\d{2,4}\b.*$/g, '')
     .replace(/[^A-ZÁÉÍÓÚÜÑa-záéíóúüñ0-9 ]/g, ' ')
     .split(/\s+/)
@@ -189,16 +226,27 @@ function limpiaNombre(l: string): string {
     .trim()
   if (!limpia) return ''
   if (ENCABEZADO_INE_RE.test(norm(limpia)) || STOP_NOMBRE.test(norm(limpia))) return ''
-  const palabras = limpia.split(' ').filter(Boolean)
-  if (palabras.every(p => RUIDO_NOMBRE.test(p))) return ''
-  return limpia
+  const palabras = limpia.split(' ').filter(Boolean).filter(palabraDeNombre)
+  if (!palabras.length || palabras.every(p => RUIDO_NOMBRE.test(p))) return ''
+  return palabras.join(' ')
 }
 
-function nombreDelFrente(lineas: string[], sinEtiquetaNombre = false): { nombre?: string; lineas: number } {
+// Partículas y nombres cortos reales; cualquier otra palabra de 1-2 letras suele ser ruido del fondo
+// (mapa, hologramas, foto fantasma) que el OCR confunde con letras.
+const CORTAS_VALIDAS = /^(?:Y|DE|LA|EL|DA|DO|DI|DU|MC|LI|LU|WU|XU|YU|HU)$/
+/** Descarta letras sueltas y "palabras" sin vocales (KKK, DG, TT…), que no existen en nombres. */
+function palabraDeNombre(p: string): boolean {
+  const s = sinAcentos(p)
+  if (pareceDomicilio(norm(s))) return false
+  if (s.length <= 2) return CORTAS_VALIDAS.test(s)
+  return /[AEIOUY]/.test(s)
+}
+
+function nombreDelFrente(lineas: string[], sinEtiquetaNombre = false): { nombre?: string; lineas: number; sobra?: boolean } {
   const iNom = lineas.findIndex(l => /^\W*(?:N[O0]M[B8R][R][E3]|N[O0]M[E3][R][E3]|H[O0]MBRE|N[O0]MBRE)\b/.test(norm(l)))
   let crudas: string[]
   if (iNom >= 0) {
-    let iDom = lineas.findIndex((l, i) => i > iNom && STOP_NOMBRE.test(norm(l)))
+    let iDom = lineas.findIndex((l, i) => i > iNom && esDomicilio(l))
     if (iDom < 0 || iDom > iNom + 6) iDom = iNom + 5
     const primera = lineas[iNom].replace(/^\W*(?:N[O0]M[B8R][R][E3]|N[O0]M[E3][R][E3]|H[O0]MBRE|N[O0]MBRE)\b/i, '')
     crudas = [primera, ...lineas.slice(iNom + 1, iDom)]
@@ -208,7 +256,7 @@ function nombreDelFrente(lineas: string[], sinEtiquetaNombre = false): { nombre?
       if (ENCABEZADO_INE_RE.test(norm(lineas[i]))) iStart = i + 1
     }
     const despuesHeader = lineas.slice(iStart)
-    const iStop = despuesHeader.findIndex(l => STOP_NOMBRE.test(norm(l)))
+    const iStop = despuesHeader.findIndex(l => esDomicilio(l))
     crudas = (iStop >= 0 ? despuesHeader.slice(0, iStop) : despuesHeader).slice(0, 5)
   } else {
     return { lineas: 0 }
@@ -218,13 +266,15 @@ function nombreDelFrente(lineas: string[], sinEtiquetaNombre = false): { nombre?
     .map(limpiaNombre)
     .filter(l => l.length >= 2 && !/\d/.test(l) && !RUIDO_NOMBRE.test(l))
     .slice(0, 4)
+  const sobra = limpias.length > 3
+  if (sobra) limpias.length = 3
   if (limpias.length === 0) return { lineas: 0 }
   if (limpias.length === 1) return { nombre: limpias[0], lineas: 1 }
   // Si quedaron 3+ líneas: 2 apellidos arriba y 1-2 líneas de nombres abajo.
   const nAp = limpias.length >= 3 ? 2 : 1
   const apellidos = limpias.slice(0, nAp).join(' ')
   const nombres = limpias.slice(nAp).join(' ')
-  return { nombre: `${nombres} ${apellidos}`.trim(), lineas: limpias.length }
+  return { nombre: `${nombres} ${apellidos}`.trim(), lineas: limpias.length, sobra }
 }
 
 interface DatosMrz {
@@ -297,6 +347,18 @@ export interface ExtrasLectura {
   textoPieZona?: string
   seccionGeo?: number
   vigenciaGeo?: number
+  /** Texto de la lectura dedicada (solo dígitos) del recuadro de la sección. */
+  textoSeccionDigitos?: string
+  /** Secciones que existen en el catálogo. Si viene, una sección fuera del catálogo queda dudosa. */
+  seccionesValidas?: ReadonlySet<number>
+}
+
+/** Número de sección (3-4 dígitos) dentro de una lectura que solo debía traer dígitos. */
+export function seccionDeDigitos(texto: string): number | undefined {
+  const toks = [...norm(texto).matchAll(/[0-9OQDILZSGTB|!]{3,4}/g)].map(m => digitosSinLetraA(m[0]))
+  const t = toks.find(x => x.length === 4) ?? toks.find(x => x.length === 3)
+  const n = t ? Number(t) : NaN
+  return n >= 1 && n <= 9999 ? n : undefined
 }
 
 function extraerSeccion(texto: string): number | undefined {
@@ -313,7 +375,7 @@ function extraerSeccion(texto: string): number | undefined {
   if (iSec >= 0) {
     const bloque = lineas.slice(iSec, iSec + 3).join(' ')
       .replace(/\b(?:L[O0]C[A4]L[I1]D[A4]D|MUNICIP[I1][O0]|EST[A4]D[O0])\s*[:.]?\s*[0-9OQDILZSGTB|!]{1,4}\b/g, ' ')
-      .replace(/\b20[0-4]\d\s*[-–/]\s*20[1-5]\d\b/g, ' ') // quita rango vigencia
+      .replace(/\b[0-9OQDILZSGTB|!]{4}\s*[-–/]\s*[0-9OQDILZSGTB|!]{4}\b/g, ' ') // quita el rango de vigencia, aunque venga mal leído
       .replace(/\b(?:19\d\d|20[0-4]\d)\b/g, ' ')         // quita años sueltos (registro/emisión/vigencia)
     const toks = [...bloque.matchAll(/(?<![0-9A-Z])([0-9OQDILZSGTB|!]{4})(?![0-9A-Z])/g)]
     for (const tk of toks) {
@@ -367,6 +429,8 @@ export interface GeometriaIne {
   nombreRect?: RegionNorm
   claveRect?: RegionNorm
   seccionRect?: RegionNorm
+  /** Solo el número de la sección, justo debajo de la etiqueta SECCIÓN (para leerlo con lista de dígitos). */
+  seccionValorRect?: RegionNorm
   vigenciaRect?: RegionNorm
   nombreTexto?: string
   seccion?: number
@@ -408,7 +472,7 @@ export function extraerPorGeometria(palabras: PalabraOcr[], ancho: number, alto:
 
   const stopWords = limpias.filter(p =>
     p.y0 > nameTopY + alto * 0.02 &&
-    /^(?:D[O0]M[I1L]C[I1L][L1][I1]?[O0]|C[A4]LLE|FECHA|NACIMIENTO|CL[A4]VE|CURP)$/.test(limpiaTok(p.texto)),
+    /^(?:D[O0]M[I1L!|]C[I1LU!|][L1IU!|]{0,2}[O0Q]|C[A4]LLE|FECHA|NACIMIENTO|CL[A4]VE|CURP)$/.test(limpiaTok(p.texto)),
   )
   const stopDom = stopWords.find(p => /D[O0]M[I1L]C/.test(norm(p.texto)))
   const rawBotY = stopWords.length ? Math.min(...stopWords.map(p => p.y0)) - alto * 0.004 : nameTopY + alto * 0.25
@@ -458,8 +522,12 @@ export function extraerPorGeometria(palabras: PalabraOcr[], ancho: number, alto:
 
   let seccion: number | undefined
   let seccionRect: RegionNorm | undefined
+  let seccionValorRect: RegionNorm | undefined
   if (secAnchor) {
     seccionRect = normRect(secAnchor.x0 - ancho * 0.05, secAnchor.y0 - alto * 0.02, secAnchor.x1 + ancho * 0.14, secAnchor.y1 + alto * 0.15, ancho, alto)
+    const altoEtiqueta = Math.max(secAnchor.y1 - secAnchor.y0, alto * 0.02)
+    // El número va alineado a la izquierda con la etiqueta, inmediatamente debajo; a la derecha empieza la vigencia.
+    seccionValorRect = normRect(secAnchor.x0 - ancho * 0.02, secAnchor.y1 - altoEtiqueta * 0.6, secAnchor.x1 + ancho * 0.01, secAnchor.y1 + altoEtiqueta * 2.4, ancho, alto)
     const scx = cx(secAnchor)
     const cands = limpias
       .filter(p => p !== secAnchor && p.y0 >= secAnchor.y0 - alto * 0.02 && p.y0 <= secAnchor.y1 + alto * 0.15 && Math.abs(cx(p) - scx) <= ancho * 0.15)
@@ -486,7 +554,7 @@ export function extraerPorGeometria(palabras: PalabraOcr[], ancho: number, alto:
     vigencia = extraerVigencia(`VIGENCIA ${textoCol}`)
   }
 
-  return { nombreRect, claveRect, seccionRect, vigenciaRect, nombreTexto, seccion, vigencia }
+  return { nombreRect, claveRect, seccionRect, seccionValorRect, vigenciaRect, nombreTexto, seccion, vigencia }
 }
 
 function reconciliarNombre(frontNombre: string, revNombre: string): { nombre: string; dudoso: boolean; aviso?: string } {
@@ -510,13 +578,19 @@ function reconciliarNombre(frontNombre: string, revNombre: string): { nombre: st
     if (matchF === r) return r
     if (r.startsWith(matchF)) return r
     if (matchF.startsWith(r)) return matchF
+    // Letras sueltas pegadas por delante en el frente (p. ej. la "C" de una calle del domicilio → "CGOMEZ"):
+    // el reverso (MRZ) no recorta el inicio de una palabra, así que gana su versión.
+    if (matchF.endsWith(r)) return r
     return r.length >= matchF.length ? r : matchF
   })
 
   if (coincidencias >= 2) {
-    // Agrega palabras del frente que no estaban en el MRZ (por ej. un 2.º nombre cortado por límite de 30 chars atrás)
+    // Agrega palabras del frente que no estaban en el MRZ (por ej. un 2.º nombre cortado por límite de 30 chars atrás).
+    // Solo si el MRZ pudo venir recortado: si el nombre cabe holgado en sus 30 caracteres, está completo y
+    // una palabra de más en el frente es basura de la lectura (ruido del fondo, el domicilio…).
+    const mrzCompleto = b.length + wr.length + 1 <= 28
     for (const f of wf) {
-      if (f.length >= 2 && !combinadas.some(c => alinean(f, c))) combinadas.push(f)
+      if (!mrzCompleto && f.length >= 2 && !combinadas.some(c => alinean(f, c))) combinadas.push(f)
     }
     const unido = combinadas.join(' ')
     const usoRev = letras(unido) !== a
@@ -563,26 +637,40 @@ export function parseCredencial(
     return b
   }
 
-  // CURP
-  const curpC = candidatos(lineas, PLANTILLA_CURP, curpFechaOk, /CURP/, bonusMrzCurp)
+  // Clave de elector (primero: es la fuente independiente para corregir la CURP)
+  const claveC = candidatos(lineas, PLANTILLA_CLAVE, claveFechaOk, /CLAVE|ELECTOR/, bonusMrzClave)
+  if (claveC.length) res.claveElector = mejor(claveC).texto
+
+  // CURP. La clave de elector la respalda: misma fecha y sexo, y comparten la inicial del primer
+  // apellido (posición 1 en ambas) y la del segundo (posición 3 de la CURP, 3 de la clave).
+  const claveRef = res.claveElector && claveFechaOk(res.claveElector) ? res.claveElector : undefined
+  const bonusCurp = (c: string) => {
+    let b = bonusMrzCurp(c)
+    if (claveRef) {
+      if (c[0] === claveRef[0]) b += 1
+      if (c[2] === claveRef[2]) b += 1
+      if (c.slice(4, 10) === claveRef.slice(6, 12)) b += 2
+      if (c[10] === claveRef[14]) b += 1
+    }
+    return b
+  }
+  const curpC = candidatos(lineas, PLANTILLA_CURP, curpFechaOk, /CURP/, bonusCurp)
+  const ordenCurp = (c: Cand[]) => c.slice().sort((a, b) => b.bonus - a.bonus || a.sust - b.sust)
   const curpValidas = curpC.filter(c => curpConDigitoValido(c.texto))
   if (curpValidas.length) {
-    res.curp = mejor(curpValidas).texto
+    res.curp = ordenCurp(curpValidas)[0].texto
   } else if (curpC.length) {
-    const base = mejor(curpC).texto
-    const arreglada = repararCurp(base)
-    if (arreglada) { res.curp = arreglada; res.avisos.push('La CURP se corrigió automáticamente; compárala con la credencial.'); dudar('curp') }
-    else { res.curp = base; dudar('curp'); res.avisos.push('El dígito verificador de la CURP no cuadra: revisa cada carácter.') }
+    // Prueba la corrección en cada candidata, de la mejor respaldada a la peor.
+    let arreglada: { curp: string; aviso: string } | null = null
+    for (const c of ordenCurp(curpC)) { arreglada = repararCurp(c.texto, res.claveElector); if (arreglada) break }
+    if (arreglada) { res.curp = arreglada.curp; res.avisos.push(arreglada.aviso); dudar('curp') }
+    else { res.curp = ordenCurp(curpC)[0].texto; dudar('curp'); res.avisos.push('El dígito verificador de la CURP no cuadra: revisa cada carácter.') }
   }
 
   if (res.curp) {
     const ajustada = homoclaveSegunSiglo(res.curp, todo, anioActual, mrz.fechaNacYYMMDD?.slice(0, 2))
     if (ajustada !== res.curp && (curpConDigitoValido(ajustada) || !curpConDigitoValido(res.curp))) res.curp = ajustada
   }
-
-  // Clave de elector
-  const claveC = candidatos(lineas, PLANTILLA_CLAVE, claveFechaOk, /CLAVE|ELECTOR/, bonusMrzClave)
-  if (claveC.length) res.claveElector = mejor(claveC).texto
 
   // Cruce clave de elector ↔ CURP (y MRZ reverso)
   if (res.claveElector && res.curp) {
@@ -600,8 +688,32 @@ export function parseCredencial(
     if (res.curp && !res.claveElector) dudar('claveElector')
   }
 
-  // Sección
-  res.seccion = extraerSeccion(extras?.textoPieZona ?? '') ?? extraerSeccion(todo) ?? extras?.seccionGeo
+  // Sección: junta las lecturas (de la más precisa a la más general) y la valida contra el catálogo.
+  // Las lecturas dedicadas (una por línea, con distintos tratamientos de imagen) van primero, la más repetida antes.
+  const lecturasDigitos = (extras?.textoSeccionDigitos ?? '').split(/\r?\n/).map(seccionDeDigitos).filter((n): n is number => n !== undefined)
+  const votos = new Map<number, number>()
+  for (const n of lecturasDigitos) votos.set(n, (votos.get(n) ?? 0) + 1)
+  const porVotos = [...votos.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n)
+  const candSec = [
+    ...porVotos,
+    extraerSeccion(extras?.textoPieZona ?? ''),
+    extraerSeccion(todo),
+    extras?.seccionGeo,
+  ].filter((n): n is number => n !== undefined)
+  const catalogo = extras?.seccionesValidas
+  if (candSec.length) {
+    const enCatalogo = catalogo?.size ? candSec.find(n => catalogo.has(n)) : undefined
+    res.seccion = enCatalogo ?? candSec[0]
+    if (catalogo?.size && enCatalogo === undefined) {
+      dudar('seccion')
+      res.avisos.push(`La sección ${res.seccion} no está en el catálogo: revísala con la credencial.`)
+    } else if (enCatalogo !== undefined
+      ? enCatalogo !== candSec[0]
+      : candSec.length > 1 && !candSec.slice(1).includes(candSec[0])) {
+      // La lectura principal no está confirmada por ninguna otra: se usa, pero hay que revisarla.
+      dudar('seccion')
+    }
+  }
 
   // Vigencia
   const yVig = extraerVigencia(extras?.textoPieZona ?? '') ?? extraerVigencia(todo) ?? extras?.vigenciaGeo
@@ -631,6 +743,12 @@ export function parseCredencial(
   if (front.nombre) {
     res.nombre = front.nombre
     if (front.lineas < 2) dudar('nombre')
+    if (front.sobra) { dudar('nombre'); res.avisos.push('Había texto de más junto al nombre: revisa que esté completo.') }
+    // Una "palabra" de más de 13 letras casi siempre son dos nombres pegados (el OCR perdió el espacio).
+    if (front.nombre.split(/\s+/).some(p => p.length > 13)) {
+      dudar('nombre')
+      res.avisos.push('Parece que faltan espacios en el nombre: revísalo con la credencial.')
+    }
     if (rev) {
       const rec = reconciliarNombre(front.nombre, rev)
       res.nombre = rec.nombre

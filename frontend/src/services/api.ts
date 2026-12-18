@@ -287,6 +287,11 @@ export const api = {
     })
   },
 
+  /** Solo los números de sección del catálogo (lo puede pedir cualquier usuario con sesión). */
+  async numerosDeSeccion(): Promise<number[]> {
+    return apiFetch<number[]>('/catalogo/secciones')
+  },
+
   async listarSecciones(): Promise<Seccion[]> {
     const rows = await apiFetch<ApiSeccion[]>('/secciones')
     return rows.map(s => ({

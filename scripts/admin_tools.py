@@ -16,6 +16,11 @@
       Carga el catálogo de secciones desde un CSV con columnas "seccion,municipio"
       (municipio = clave INEGI de 3 dígitos, o de 5 con el 31 de Yucatán). Se puede repetir sin duplicar.
 
+  python scripts/admin_tools.py registrar-aviso --version v1.0 --archivo aviso.md [--url https://...]
+      Da de alta en las dos bases la versión del aviso de privacidad que se muestra a las personas
+      (guarda la huella SHA-256 del texto). Sin un aviso vigente no se puede registrar a nadie.
+      Para pruebas con datos ficticios:  registrar-aviso --version PRUEBA --prueba
+
 Variables opcionales (para pruebas fuera de Docker): VOT_PSQL, VOT_HASH_CMD.
 """
 from __future__ import annotations
@@ -157,6 +162,30 @@ def importar_secciones(archivo: str) -> None:
     _cargar_secciones(pares)
 
 
+def registrar_aviso(version: str, archivo: str | None, url: str | None, prueba: bool) -> None:
+    import hashlib as _hashlib
+    if prueba:
+        resumen = "AVISO DE PRUEBA, SIN VALIDEZ LEGAL. Solo para probar con datos ficticios."
+        huella = ""
+    elif archivo:
+        with open(archivo, "rb") as f:
+            texto = f.read()
+        if not texto.strip():
+            raise SystemExit("El archivo del aviso está vacío.")
+        resumen = texto.decode("utf-8", errors="replace").strip().splitlines()[0][:300]
+        huella = _hashlib.sha256(texto).hexdigest()
+    else:
+        raise SystemExit("Indica --archivo con el texto del aviso (revisado por tu abogado) o --prueba.")
+    sql = (
+        "INSERT INTO app.avisos_privacidad (version, resumen, url, hash_sha256, vigente_desde) "
+        "VALUES (:'ver', :'res', NULLIF(:'url', ''), CASE WHEN :'h' = '' THEN NULL ELSE decode(:'h', 'hex') END, current_date) "
+        "ON CONFLICT (version) DO NOTHING RETURNING id;"
+    )
+    for espacio, db in BASES.items():
+        nuevo = _psql(db, sql, {"ver": version, "res": resumen, "url": url or "", "h": huella}, tuples=True)
+        print(f"{db}: {'aviso ' + version + ' registrado' if nuevo else 'la versión ' + version + ' ya existía (sin cambios)'}")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -171,9 +200,16 @@ def main() -> int:
     sc.add_argument("--municipio", required=True)
     si = sub.add_parser("importar-secciones")
     si.add_argument("--archivo", required=True)
+    ra = sub.add_parser("registrar-aviso")
+    ra.add_argument("--version", required=True)
+    ra.add_argument("--archivo", help="Texto completo del aviso (UTF-8).")
+    ra.add_argument("--url", help="Dirección donde se publica el aviso completo.")
+    ra.add_argument("--prueba", action="store_true", help="Aviso marcado como de prueba, sin validez legal.")
     a = p.parse_args()
     if a.cmd == "cambiar-claves-demo":
         cambiar_claves_demo()
+    elif a.cmd == "registrar-aviso":
+        registrar_aviso(a.version, a.archivo, a.url, a.prueba)
     elif a.cmd == "agregar-seccion":
         agregar_seccion(a.numero, a.municipio)
     elif a.cmd == "importar-secciones":

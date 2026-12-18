@@ -22,6 +22,8 @@ class _FakeCursor:
         s = sql.strip()
         if s.startswith("SELECT * FROM app.autenticar_por_correo"):
             self._next_row = self._state.get("auth_user")
+        elif s.startswith("SELECT id FROM app.avisos_privacidad"):
+            self._next_row = self._state.get("aviso", {"id": 1})
         elif s.startswith("SELECT ops.registrar_asistencia"):
             if self._state.get("raise_exc") is not None:
                 raise self._state["raise_exc"]
@@ -59,6 +61,8 @@ class _FakeCursor:
             self._next_rows = [{"clave": "afinidad_escala", "valor": 6.0}, {"clave": "zona_margen_pts", "valor": 10.0}]
         elif s.startswith("SELECT valor::text AS clave"):
             self._next_rows = [{"clave": "alto", "peso": 3.0}, {"clave": "medio", "peso": 2.0}, {"clave": "bajo", "peso": 1.0}]
+        elif s.startswith("SELECT numero FROM geo.secciones"):
+            self._next_rows = [{"numero": 456}, {"numero": 898}]
         elif s.startswith("SELECT id, ocurrido_en"):
             self._next_rows = self._state.get("bitacora", [])
         else:
@@ -153,6 +157,10 @@ def test_capturista_rbac_and_encrypted_asistencia() -> None:
         assert client.get("/api/v1/usuarios", headers=headers).status_code == 403
         assert client.get("/api/v1/dispositivos", headers=headers).status_code == 403
         assert client.get("/api/v1/panel/resumen", headers=headers).status_code == 403
+        # Sin permiso de mapa, pero sí puede bajar los números de sección para validar la lectura de la INE.
+        assert client.get("/api/v1/secciones", headers=headers).status_code == 403
+        r_cat = client.get("/api/v1/catalogo/secciones", headers=headers)
+        assert r_cat.status_code == 200 and r_cat.json() == [456, 898]
         assert client.post(
             "/api/v1/eventos",
             headers=headers,
@@ -186,6 +194,26 @@ def test_capturista_rbac_and_encrypted_asistencia() -> None:
         assert r_cap.status_code == 201
         assert r_cap.json()["asistencia_id"] == str(asistencia_id)
 
+        # Sin aviso de privacidad vigente no se registra a nadie, con un mensaje claro (antes: error de llave foránea).
+        state["aviso"] = None
+        r_sin_aviso = client.post(
+            f"/api/v1/eventos/{evento_id}/asistencias",
+            headers=headers,
+            json={
+                "nombre": "Ana Canul Pech",
+                "clave_elector": "CNPCHA85010131H310",
+                "curp": "CAPA850101MYNLRR09",
+                "seccion": 101,
+                "vigencia": anio_vigente,
+                "metodo_consentimiento": "aviso_en_app",
+                "metodo_captura": "manual",
+                "op_id": str(uuid4()),
+            },
+        )
+        assert r_sin_aviso.status_code == 409
+        assert "aviso de privacidad" in str(r_sin_aviso.json())
+        state["aviso"] = {"id": 1}
+
         reg_calls = [c for c in state["calls"] if c[0].startswith("SELECT ops.registrar_asistencia")]
         assert len(reg_calls) == 1
         params = reg_calls[0][1]
@@ -214,6 +242,8 @@ def test_sync_batch_handles_partial_failures() -> None:
                 if params[14] == op_fail:
                     raise _FakePgError("23505", "duplicate key")
                 self._next_row = {"asistencia_id": self._state["asistencia_id"]}
+            elif s.startswith("SELECT id FROM app.avisos_privacidad"):
+                self._next_row = {"id": 1}
             else:
                 self._next_row = None
 
@@ -446,3 +476,17 @@ def test_admin_eventos_dispositivos_arco_alertas_y_geojson() -> None:
         r_aud = client.get("/api/v1/auditoria", headers=headers)
         assert r_aud.status_code == 200
         assert r_aud.json()[0]["tabla"] == "ops.eventos"
+
+
+def test_sql_alerta_aforo_tiene_un_solo_parametro() -> None:
+    """Los % de format() deben ir escapados: si no, psycopg los toma como parámetros y todo registro da error 500."""
+    import psycopg
+    from psycopg._queries import PostgresQuery
+
+    from app.routers.eventos import SQL_ALERTA_AFORO
+
+    pq = PostgresQuery(psycopg.adapt.Transformer())
+    pq.convert(SQL_ALERTA_AFORO, (uuid4(),))
+    texto = pq.query.decode()
+    assert "format('%s ya alcanzó el %s%% de su aforo (%s de %s).'" in texto
+    assert "$1" in texto and "$2" not in texto

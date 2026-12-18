@@ -5,11 +5,26 @@ from typing import Literal
 import psycopg
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
-from ..auth import SessionUser, get_db_manager, require_permiso
+from ..auth import SessionUser, get_current_user, get_db_manager, require_permiso
 from ..db import DatabaseManager, map_pg_error
 from ..schemas import SeccionResumenOut, VisitaSeccionCreate, VisitaSeccionOut
 
 router = APIRouter(tags=["mapa"])
+
+
+@router.get("/catalogo/secciones", response_model=list[int])
+async def numeros_de_seccion(
+    user: SessionUser = Depends(get_current_user),
+    db: DatabaseManager = Depends(get_db_manager),
+) -> list[int]:
+    """Solo los números de sección del catálogo (público). La captura los usa para validar lo que lee
+    de la credencial, así que basta con tener sesión: los capturistas no tienen permiso de mapa."""
+    try:
+        async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
+            await cur.execute("SELECT numero FROM geo.secciones ORDER BY numero")
+            return [r["numero"] for r in await cur.fetchall()]
+    except psycopg.Error as exc:
+        raise map_pg_error(exc) from exc
 
 
 @router.get("/secciones", response_model=list[SeccionResumenOut])

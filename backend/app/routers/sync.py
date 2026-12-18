@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import psycopg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import SessionUser, get_cipher, get_db_manager, require_permiso
 from ..config import Settings, get_settings
@@ -38,9 +38,10 @@ async def sincronizar_lote(
                 )
                 await cur.execute(f"RELEASE SAVEPOINT {sp}")
                 resultados.append(SyncItemResult(op_id=item.registro.op_id, ok=True, asistencia_id=asist_id))
-            except psycopg.Error as exc:
+            except (psycopg.Error, HTTPException) as exc:
                 await cur.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                http_err = map_pg_error(exc)
+                # Errores de la base o de validación (por ejemplo, sin aviso de privacidad): solo falla este registro.
+                http_err = exc if isinstance(exc, HTTPException) else map_pg_error(exc)
                 detail = http_err.detail if isinstance(http_err.detail, dict) else {"codigo": "error", "mensaje": str(http_err.detail)}
                 resultados.append(
                     SyncItemResult(

@@ -210,3 +210,98 @@ test('combina frente y reverso palabra por palabra sin acortar nombres completos
   const r2 = parseCredencial(tCorto, revCompleto, 2026)
   assert.equal(r2.nombre, 'ALEJANDRO HERNANDEZ MONDRAGON')
 })
+
+// ---- Casos vistos en pruebas con teléfono (datos inventados) ----
+
+test('año de la CURP mal leído: se corrige con la clave de elector, no recalculando el último dígito', () => {
+  // El OCR leyó 55 en vez de 56 en la CURP; la clave de elector sí trae 560427.
+  const t = frente().replace(`CURP ${CURP}`, 'CURP HEGG550427MVZRRL04')
+  const r = parseCredencial(t, '', 2026)
+  assert.equal(r.curp, CURP)
+  assert.ok(r.dudosos.includes('curp'))
+  assert.ok(r.avisos.some(a => /clave de elector/.test(a)))
+})
+
+test('sin clave que lo respalde, no recalcula el dígito verificador (escondería el error)', () => {
+  const r = parseCredencial('CURP HEGG550427MVZRRL04\nSECCIÓN 0456 VIGENCIA 2030', '', 2026)
+  assert.notEqual(r.curp?.slice(17), digitoVerificadorCurp('HEGG550427MVZRRL0'))
+  assert.ok(r.dudosos.includes('curp'))
+})
+
+test('sección validada contra el catálogo', () => {
+  const ok = parseCredencial(frente(), '', 2026, { seccionesValidas: new Set([456, 457]) })
+  assert.equal(ok.seccion, 456)
+  assert.ok(!ok.dudosos.includes('seccion'))
+
+  const fuera = parseCredencial(frente(), '', 2026, { seccionesValidas: new Set([898]) })
+  assert.equal(fuera.seccion, 456)
+  assert.ok(fuera.dudosos.includes('seccion'))
+  assert.ok(fuera.avisos.some(a => /catálogo/.test(a)))
+})
+
+test('la lectura dedicada de dígitos manda, y si no está en el catálogo se usa la que sí está', () => {
+  const r = parseCredencial(frente(), '', 2026, { textoSeccionDigitos: '0465', seccionesValidas: new Set([456]) })
+  assert.equal(r.seccion, 456)
+  assert.ok(r.dudosos.includes('seccion'), 'las lecturas no coinciden: hay que revisarla')
+
+  const r2 = parseCredencial(frente(), '', 2026, { textoSeccionDigitos: 'O456', seccionesValidas: new Set([456]) })
+  assert.equal(r2.seccion, 456)
+  assert.ok(!r2.dudosos.includes('seccion'))
+})
+
+test('quita letras sueltas y palabras sin vocales del nombre (ruido del fondo)', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'GOMEZ E\nGARCIA KKK\nGABRIEL TI DG',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('conserva partículas reales del nombre', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'DE LA CRUZ\nGARCIA\nMARIA DEL CARMEN',
+  })
+  assert.equal(r.nombre, 'MARIA DEL CARMEN DE LA CRUZ GARCIA')
+})
+
+test('DOMICILIO mal leído (DOMICIUO) no se cuela en el nombre', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'GOMEZ\nGARCIA\nGABRIEL\nDOMICIUO\nC 20 ENTRE 15 Y 87',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('el domicilio no se cuela en el nombre aunque no se lea la etiqueta DOMICILIO', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'GOMEZ\nGARCIA\nGABRIEL\nC 20 ENTRE 15 Y 87\nCENTRO',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('DOMICILIO con letras cambiadas (DOMICILJO) tampoco entra al nombre', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'GOMEZ\nGARCIA\nGABRIEL\nDOMICILJO',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('una cuarta línea ilegible no se agrega al nombre y queda para revisar', () => {
+  const r = parseCredencial(`CLAVE DE ELECTOR GMGRGB56042730M100\nCURP ${CURP}\nSECCIÓN 0456 VIGENCIA 2030`, '', 2026, {
+    textoNombreZona: 'GOMEZ\nGARCIA\nGABRIEL\nENTOC AAZO',
+  })
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+  assert.ok(r.dudosos.includes('nombre'))
+})
+
+test('una letra suelta pegada al apellido en el frente no gana al reverso (CGOMEZ → GOMEZ)', () => {
+  const t = frente().replace('GOMEZ\nGARCIA\nGABRIEL\n', 'CGOMEZ\nGARCIA\nGABRIEL\n')
+  const rev = 'IDMEX1234567890<<0123456789012\n5604273M3212319MEX<<<<<<<<<<<0\nGOMEZ<GARCIA<<GABRIEL<<<<<<<<<'
+  const r = parseCredencial(t, rev, 2026)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})
+
+test('si el nombre del reverso cabe completo, una palabra de más en el frente no se agrega', () => {
+  const t = frente().replace('GOMEZ\nGARCIA\nGABRIEL\n', 'GOMEZ\nGARCIA\nGABRIEL LON\n')
+  const rev = 'IDMEX1234567890<<0123456789012\n5604273M3212319MEX<<<<<<<<<<<0\nGOMEZ<GARCIA<<GABRIEL<<<<<<<<<'
+  const r = parseCredencial(t, rev, 2026)
+  assert.equal(r.nombre, 'GABRIEL GOMEZ GARCIA')
+})

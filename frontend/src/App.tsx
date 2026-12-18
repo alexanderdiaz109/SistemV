@@ -9,6 +9,7 @@ import MapPage from './pages/MapPage'
 import People from './pages/People'
 import Users from './pages/Users'
 import Login from './pages/Login'
+import Profile from './pages/Profile'
 
 function Protegida({ perm, children }: { perm: Permiso; children: ReactNode }) {
   const { can } = useSesion()
@@ -34,6 +35,7 @@ export default function App() {
         <Route path="/mapa" element={<Protegida perm="mapa"><MapPage /></Protegida>} />
         <Route path="/personas" element={<Protegida perm="personas"><People /></Protegida>} />
         <Route path="/usuarios" element={<Protegida perm="usuarios"><Users /></Protegida>} />
+        <Route path="/perfil" element={<Profile />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
