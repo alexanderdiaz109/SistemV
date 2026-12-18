@@ -4,11 +4,12 @@ import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { fechaCorta } from '../services/format'
 import { NOMBRE_ROL, PERMISOS, useSesion, type Permiso } from '../services/session'
+import { vocabulario } from '../services/vocabulario'
 import { Avatar, Modal, Panel, PasswordInput, Seg, Vacio } from '../components/ui'
 import type { Configuracion, Role, Usuario } from '../types'
 
 const FILAS: { p: Permiso; label: string }[] = [
-  { p: 'dashboard', label: 'Ver el resumen' }, { p: 'eventos:crear', label: 'Crear eventos' }, { p: 'eventos:capturar', label: 'Capturar asistentes el día del evento' },
+  { p: 'dashboard', label: 'Ver el resumen' }, { p: 'eventos:crear', label: 'Crear eventos' }, { p: 'eventos:capturar', label: 'Capturar registros el día del evento' },
   { p: 'mapa', label: 'Ver el mapa' }, { p: 'personas', label: 'Consultar personas' }, { p: 'etiquetar', label: 'Etiquetar personas' }, { p: 'usuarios', label: 'Administrar usuarios' },
 ]
 
@@ -16,6 +17,7 @@ type TabAdmin = 'equipo' | 'config' | 'bitacora'
 
 export default function Users() {
   const { workspace } = useSesion()
+  const politico = vocabulario(workspace).politico
   const { data: usuarios, recargar } = useAsync(() => api.listarUsuarios(), [workspace])
   const { data: dispositivos, recargar: recargarDisp } = useAsync(() => api.listarDispositivos(), [workspace])
   const [tab, setTab] = useState<TabAdmin>('equipo')
@@ -42,7 +44,7 @@ export default function Users() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Administración</h1><p>Equipo, teléfonos autorizados, parámetros de campaña y bitácora de auditoría.</p></div>
+        <div><h1>Administración</h1><p>Equipo, teléfonos autorizados, parámetros {politico ? 'de campaña' : 'de la organización'} y bitácora de auditoría.</p></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn" onClick={() => setAbiertoDisp(true)} disabled={!usuarios?.length}>
             <Smartphone size={17} />Autorizar dispositivo
@@ -101,7 +103,7 @@ export default function Users() {
             <Panel title="Qué puede hacer cada rol">
               <div className="table-wrap"><table className="tbl">
                 <thead><tr><th>Permiso</th>{roles.map(r => <th key={r} style={{ textAlign: 'center' }}>{NOMBRE_ROL[r]}</th>)}</tr></thead>
-                <tbody>{FILAS.map(f => (
+                <tbody>{FILAS.filter(f => politico || f.p !== 'etiquetar').map(f => (
                   <tr key={f.p}><td>{f.label}</td>{roles.map(r => (
                     <td key={r}><span className="perm">{PERMISOS[r].includes(f.p)
                       ? <><Check size={18} color="var(--accent-mark)" /><span className="sr-only" style={{ position: 'absolute', left: -9999 }}>Sí</span></>
@@ -166,6 +168,8 @@ export default function Users() {
 }
 
 function PanelConfiguracion() {
+  const { workspace } = useSesion()
+  const politico = vocabulario(workspace).politico
   const { data: cfg, recargar } = useAsync(() => api.obtenerConfiguracion(), [])
   const [f, setF] = useState<Configuracion | null>(null)
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'bad'; texto: string } | null>(null)
@@ -191,9 +195,10 @@ function PanelConfiguracion() {
   }
 
   return (
-    <Panel title="Parámetros de la organización" sub="Reglas de puntuación de afinidad, zona a reforzar y alertas de aforo.">
+    <Panel title="Parámetros de la organización" sub={politico ? 'Reglas de puntuación de afinidad, zona a reforzar y alertas de aforo.' : 'Alertas de aforo de los eventos.'}>
       <form onSubmit={guardar} style={{ display: 'grid', gap: 16 }}>
         <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+          {politico && <>
           <label className="field">Escala de afinidad
             <input type="number" step="0.5" min="0.5" value={f.afinidadEscala} onChange={e => set('afinidadEscala', Number(e.target.value))} required />
             <small>Mayor escala exige más eventos para llegar a 100.</small>
@@ -204,9 +209,11 @@ function PanelConfiguracion() {
           <label className="field">Zona reforzar · asistentes (&lt;)
             <input type="number" step="1" min="0" value={f.zonaAsistentes} onChange={e => set('zonaAsistentes', Number(e.target.value))} required />
           </label>
+          </>}
           <label className="field">Alerta de aforo (%)
             <input type="number" step="1" min="1" max="100" value={f.alertaAforoPct} onChange={e => set('alertaAforoPct', Number(e.target.value))} required />
           </label>
+          {politico && <>
           <label className="field">Peso evento Alto
             <input type="number" step="0.5" min="0.5" value={f.pesoAlto} onChange={e => set('pesoAlto', Number(e.target.value))} required />
           </label>
@@ -216,6 +223,7 @@ function PanelConfiguracion() {
           <label className="field">Peso evento Bajo
             <input type="number" step="0.5" min="0.5" value={f.pesoBajo} onChange={e => set('pesoBajo', Number(e.target.value))} required />
           </label>
+          </>}
         </div>
         {msg && <div className={`msg ${msg.tipo}`} role="status">{msg.texto}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

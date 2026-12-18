@@ -4,6 +4,7 @@ import { Ban, Lock, Pencil, Plus, RotateCcw, ScanLine } from 'lucide-react'
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
+import { vocabulario } from '../services/vocabulario'
 import { estadoEvento, hoyISO, puedeCapturar } from '../services/scoring'
 import { fechaCorta, fechaLarga, num } from '../services/format'
 import { EstadoChip, Meter, Modal, Seg, ValorMark, Vacio } from '../components/ui'
@@ -13,6 +14,7 @@ type Tab = 'hoy' | 'proximos' | 'anteriores' | 'todos'
 
 export default function Events() {
   const { workspace, can } = useSesion()
+  const voc = vocabulario(workspace)
   const { data: eventos, recargar } = useAsync(() => api.listarEventos(workspace), [workspace])
   const { data: secciones } = useAsync(
     () => (can('mapa') ? api.listarSecciones() : Promise.resolve([] as Seccion[])),
@@ -89,10 +91,10 @@ export default function Events() {
                   </div>
                 </div>
                 <div>
-                  <ValorMark valor={e.valor} corto />
+                  {voc.politico && <ValorMark valor={e.valor} corto />}
                   {e_ === 'programado'
                     ? <div className="cap-l">Aforo previsto: {num(e.capacidad)}</div>
-                    : <><div style={{ marginTop: 7 }}><Meter pct={(n / e.capacidad) * 100} label={`Aforo de ${e.nombre}`} /></div><div className="cap-l">{num(n)} de {num(e.capacidad)} asistentes</div></>}
+                    : <><div style={{ marginTop: 7 }}><Meter pct={(n / e.capacidad) * 100} label={`Aforo de ${e.nombre}`} /></div><div className="cap-l">{num(n)} de {num(e.capacidad)} {voc.asistentes}</div></>}
                 </div>
                 <div className="acc" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {can('eventos:crear') && e_ !== 'finalizado' && (
@@ -152,6 +154,7 @@ function EventoModal({
   onGuardado: () => void
 }) {
   const { workspace } = useSesion()
+  const politico = vocabulario(workspace).politico
   const esEdicion = inicial !== null
   const [f, setF] = useState({
     nombre: inicial?.nombre ?? '',
@@ -225,7 +228,7 @@ function EventoModal({
           <label className="field">Hora<input type="time" value={f.hora} onChange={e => set('hora', e.target.value)} required /></label>
           <label className="field">Lugar<input value={f.lugar} onChange={e => set('lugar', e.target.value)} required /></label>
           <label className="field">Municipio<input value={f.municipio} onChange={e => set('municipio', e.target.value)} required /></label>
-          <label className="field">Sección electoral (opcional)
+          <label className="field">{politico ? 'Sección electoral' : 'Sección'} (opcional)
             {secciones.length > 0 ? (
               <select value={f.seccion} onChange={e => seleccionarSeccion(e.target.value)}>
                 <option value="">Sin asignar</option>
@@ -235,13 +238,13 @@ function EventoModal({
               <input inputMode="numeric" placeholder="Ej. 101" value={f.seccion} onChange={e => set('seccion', e.target.value.replace(/\D/g, ''))} />
             )}
           </label>
-          <label className="field">Tipo de evento<input value={f.tipo} placeholder="Mitin, foro, entrega de apoyos…" onChange={e => set('tipo', e.target.value)} /></label>
+          <label className="field">Tipo de evento<input value={f.tipo} placeholder={politico ? 'Mitin, foro, recorrido…' : 'Entrega de apoyos, jornada de salud, inauguración…'} onChange={e => set('tipo', e.target.value)} /></label>
           <label className="field full">Aforo previsto<input type="number" min={1} value={f.capacidad} onChange={e => set('capacidad', Number(e.target.value))} /></label>
         </div>
-        <div className="field">Valor del evento
+        {politico && <div className="field">Valor del evento
           <Seg<EventValue> label="Valor del evento" value={f.valor} onChange={v => set('valor', v)} options={[{ value: 'alto', label: 'Alto' }, { value: 'medio', label: 'Medio' }, { value: 'bajo', label: 'Bajo' }]} />
           <small style={{ fontWeight: 450 }}>{AYUDA_VALOR[f.valor]}</small>
-        </div>
+        </div>}
         {error && <div className="msg bad" role="alert">{error}</div>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>

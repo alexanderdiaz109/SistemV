@@ -12,6 +12,13 @@ from ..schemas import SeccionResumenOut, VisitaSeccionCreate, VisitaSeccionOut
 router = APIRouter(tags=["mapa"])
 
 
+def _sin_electoral(user: SessionUser, row: dict) -> dict:
+    """En Gobierno no se exponen resultados electorales (ganador histórico ni margen)."""
+    if not user.es_gobierno:
+        return row
+    return {**row, "historico": None, "margen": None}
+
+
 @router.get("/catalogo/secciones", response_model=list[int])
 async def numeros_de_seccion(
     user: SessionUser = Depends(get_current_user),
@@ -52,7 +59,7 @@ async def listar_secciones(
                 """
             )
             rows = await cur.fetchall()
-            return [SeccionResumenOut(**r) for r in rows]
+            return [SeccionResumenOut(**_sin_electoral(user, r)) for r in rows]
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
@@ -89,7 +96,7 @@ async def obtener_seccion(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={"codigo": "no_encontrado", "mensaje": f"La sección {numero} no existe."},
                 )
-            return SeccionResumenOut(**row)
+            return SeccionResumenOut(**_sin_electoral(user, row))
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
@@ -100,6 +107,11 @@ async def mapa_geojson(
     user: SessionUser = Depends(require_permiso("mapa")),
     db: DatabaseManager = Depends(get_db_manager),
 ) -> dict:
+    if user.es_gobierno and capa == "margen":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"codigo": "no_disponible", "mensaje": "Los resultados electorales no están disponibles en el espacio Gobierno."},
+        )
     try:
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
             await cur.execute(
@@ -129,8 +141,8 @@ async def mapa_geojson(
                         "municipio": r["municipio"],
                         "asistentes": r["asistentes"],
                         "visitada": r["visitada"],
-                        "historico": r["historico"],
-                        "margen": r["margen"],
+                        "historico": None if user.es_gobierno else r["historico"],
+                        "margen": None if user.es_gobierno else r["margen"],
                         "capa": capa,
                     },
                 }

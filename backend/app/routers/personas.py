@@ -18,6 +18,13 @@ from ..schemas import (
 router = APIRouter(prefix="/personas", tags=["personas"])
 
 
+def _sin_politica(user: SessionUser, row: dict) -> dict:
+    """En Gobierno no se expone afinidad ni partido de nadie, aunque hubiera datos guardados."""
+    if not user.es_gobierno:
+        return row
+    return {**row, "etiqueta": "sin_etiqueta", "partido_afin": None, "afinidad": 0}
+
+
 @router.get("", response_model=list[PersonaResumenOut])
 async def listar_personas(
     q: str | None = Query(default=None, max_length=120),
@@ -35,7 +42,10 @@ async def listar_personas(
     if seccion is not None:
         clauses.append("s.numero = %s")
         params.append(seccion)
-    if etiqueta == "sin_etiqueta":
+    # En Gobierno no hay etiquetas de afinidad: el filtro se ignora.
+    if user.es_gobierno:
+        pass
+    elif etiqueta == "sin_etiqueta":
         clauses.append("et.id IS NULL")
     elif etiqueta is not None:
         clauses.append("et.etiqueta = %s::ops.etiqueta_afinidad")
@@ -65,7 +75,7 @@ async def listar_personas(
         async with db.tx_context(user.workspace, user.organizacion_id, user.usuario_id, user.rol) as cur:
             await cur.execute(sql, params)
             rows = await cur.fetchall()
-            return [PersonaResumenOut(**r) for r in rows]
+            return [PersonaResumenOut(**_sin_politica(user, r)) for r in rows]
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 
@@ -118,7 +128,7 @@ async def obtener_persona(
             )
             ev_rows = await cur.fetchall()
             asistencias = [r["id"] for r in ev_rows]
-            return PersonaDetalleOut(**row, asistencias=asistencias, eventos=ev_rows)
+            return PersonaDetalleOut(**_sin_politica(user, row), asistencias=asistencias, eventos=ev_rows)
     except psycopg.Error as exc:
         raise map_pg_error(exc) from exc
 

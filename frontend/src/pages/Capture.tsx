@@ -4,6 +4,7 @@ import { ArrowLeft, Camera, CheckCircle2, Lock, RotateCcw, ScanText, Upload, Wif
 import { api } from '../services/api'
 import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
+import { vocabulario } from '../services/vocabulario'
 import { puedeCapturar } from '../services/scoring'
 import { enmascara, normaliza, validaClaveElector, validaCurp, validaSeccion, validaVigencia } from '../services/validators'
 import { contarOffline, eliminarOffline, encolarOffline, listarOffline, type AsistentePendiente } from '../services/offlineQueue'
@@ -79,6 +80,7 @@ function Marco({
 export default function Capture() {
   const { id = '' } = useParams()
   const { usuario, workspace } = useSesion()
+  const voc = vocabulario(workspace)
   const { data: evento, loading } = useAsync(() => api.obtenerEvento(id), [id])
   const { data: registrados, recargar } = useAsync(() => api.listarAsistentes(id), [id])
 
@@ -236,7 +238,7 @@ export default function Capture() {
       } else {
         try {
           await api.registrarAsistente(payload)
-          setMsg({ tipo: 'ok', texto: 'Asistente registrado.' })
+          setMsg({ tipo: 'ok', texto: `${voc.Asistente} registrado.` })
           recargar()
         } catch (err) {
           if (!navigator.onLine || (err instanceof TypeError && err.message.toLowerCase().includes('fetch'))) {
@@ -273,7 +275,7 @@ export default function Capture() {
         </div>
         <div className="phone-b">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <ValorMark valor={evento.valor} />
+            {voc.politico && <ValorMark valor={evento.valor} />}
             <small className="num">{registrados?.length ?? 0} registrados</small>
           </div>
           <div className="steps" aria-label={`Paso ${paso + 1} de 3`}>{PASOS.map((p, i) => <div key={p} className={i <= paso ? 'on' : ''}><i />{p}</div>)}</div>
@@ -336,7 +338,7 @@ export default function Capture() {
               <span>Le informé a la persona el aviso de privacidad y acepta que se registren sus datos.</span>
             </label>
             {errores.consentimiento && <span className="field"><span className="err">{errores.consentimiento}</span></span>}
-            <button className="btn primary block" onClick={guardar}><CheckCircle2 size={18} />Registrar asistente</button>
+            <button className="btn primary block" onClick={guardar}><CheckCircle2 size={18} />Registrar {voc.asistente}</button>
             <button className="btn ghost" onClick={() => setPaso(0)}>Cancelar</button>
           </>)}
         </div>
@@ -345,7 +347,7 @@ export default function Capture() {
       <div className="phone">
         <div className="phone-b">
           <h3 className="display">Registrados en este evento</h3>
-          {!registrados || registrados.length === 0 ? <Vacio titulo="Todavía no hay registros">Los asistentes aparecerán aquí al registrarlos.</Vacio> : registrados.slice().reverse().map(a => (
+          {!registrados || registrados.length === 0 ? <Vacio titulo="Todavía no hay registros">Los {voc.asistentes} aparecerán aquí al registrarlos.</Vacio> : registrados.slice().reverse().map(a => (
             <div key={a.id} className="reg">
               <Avatar nombre={a.nombre} />
               <div><strong style={{ fontWeight: 600 }}>{a.nombre}</strong><br /><small>Clave {enmascara(a.claveElector)} · sección {a.seccion}</small></div>

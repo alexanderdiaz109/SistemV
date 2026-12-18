@@ -12,6 +12,7 @@ import MeterList from '../components/charts/MeterList'
 import SegBar from '../components/charts/SegBar'
 import Scatter from '../components/charts/Scatter'
 import Spark from '../components/charts/Spark'
+import { vocabulario } from '../services/vocabulario'
 import type { EventValue } from '../types'
 
 const suma = (a: number[]) => a.reduce((x, y) => x + y, 0)
@@ -65,6 +66,14 @@ export default function Dashboard() {
   const enZona = secciones.filter(s => s.margen < ZONA.x && s.asistentes < ZONA.y)
   const alertasPendientes = alertas.filter(a => !a.atendidaEn)
 
+  // Gobierno: en lugar de valor del evento y resultados electorales, cobertura de la atención.
+  const voc = vocabulario(workspace)
+  const politico = voc.politico
+  const porEvento = activos
+    .map(e => ({ id: e.id, nombre: e.nombre, valor: conteo[e.id] ?? 0, total: Math.max(1, e.capacidad), detalle: `${num(conteo[e.id] ?? 0)} de ${num(e.capacidad)} lugares · ${fechaCorta(e.fecha)}` }))
+    .sort((a, b) => b.valor - a.valor).slice(0, 6)
+  const menosAtendidas = [...secciones].sort((a, b) => a.asistentes - b.asistentes || a.id - b.id).slice(0, 8)
+
   const atender = async (id: string) => {
     await api.atenderAlerta(id)
     recargarAlertas()
@@ -87,7 +96,7 @@ export default function Dashboard() {
           <div className="hero-main">
             <div className="hero-fig">
               <span className="display">{num(asistentesHoy)}</span>
-              <span className="lab">asistentes registrados hoy, {`en ${pl(hoyEv.length, 'evento')}`}</span>
+              <span className="lab">{voc.asistentes} registrados hoy, {`en ${pl(hoyEv.length, 'evento')}`}</span>
             </div>
             <div className="agenda-mini">
               {hoyEv.length === 0 && <Vacio titulo="Hoy no hay eventos">Programa uno desde la sección Eventos; la captura se abre el día que ocurre.</Vacio>}
@@ -147,7 +156,7 @@ export default function Dashboard() {
         >
           <AreaLine data={puntosSerie} theme={viz} unidad="registros" ariaLabel="Registros por día de los últimos 14 días" />
         </ChartPanel>
-        <ChartPanel
+        {politico ? <ChartPanel
           title="Registros según el valor del evento"
           sub={workspace === 'campana' ? `Solo el ${shareAlto}% viene de eventos de valor alto, los que mejor anticipan el voto.` : 'Cómo se reparten los registros entre los tipos de evento.'}
           tabla={{ cols: ['Valor del evento', 'Registros'], filas: porValor.map(p => [p.nombre, num(p.valor)]) }}
@@ -162,7 +171,15 @@ export default function Dashboard() {
               </div>
             ))}
           </div>
-        </ChartPanel>
+        </ChartPanel> : (
+          <ChartPanel
+            title="Eventos con más beneficiarios"
+            sub={porEvento.length ? `${porEvento[0].nombre} lleva más personas atendidas.` : 'Aún no hay eventos.'}
+            tabla={{ cols: ['Evento', 'Beneficiarios', 'Lugares'], filas: porEvento.map(p => [p.nombre, num(p.valor), num(p.total)]) }}
+          >
+            {porEvento.length ? <MeterList filas={porEvento} unidad="beneficiarios" /> : <Vacio titulo="Sin eventos todavía" />}
+          </ChartPanel>
+        )}
       </div>
 
       <div className="grid cols-2" style={{ marginTop: 16 }}>
@@ -173,7 +190,7 @@ export default function Dashboard() {
         >
           <MeterList filas={munis} unidad="secciones visitadas" />
         </ChartPanel>
-        <ChartPanel
+        {politico ? <ChartPanel
           title="Dónde reforzar"
           sub={`${enZona.length} secciones tuvieron resultados cerrados y menos de ${ZONA.y} asistentes registrados.`}
           tabla={{ cols: ['Sección', 'Municipio', 'Margen (pts)', 'Asistentes'], filas: enZona.sort((a, b) => a.margen - b.margen).map(s => [s.id, s.municipio, s.margen, conteoPrivado(s.asistentes)]) }}
@@ -183,7 +200,23 @@ export default function Dashboard() {
             zona={{ ...ZONA, etiqueta: 'Reforzar' }}
             puntos={secciones.map(s => ({ id: String(s.id), x: s.margen, y: s.asistentes, partido: s.historico, titulo: `Sección ${s.id} · ${s.municipio}`, detalle: `Margen ${s.margen} pts · ${conteoPrivado(s.asistentes)} asistentes` }))}
           />
-        </ChartPanel>
+        </ChartPanel> : (
+          <ChartPanel
+            title="Secciones con menos atención"
+            sub="Donde menos personas se han atendido: buenas candidatas para el próximo programa."
+            tabla={{ cols: ['Sección', 'Municipio', 'Beneficiarios', 'Visitada'], filas: menosAtendidas.map(s => [s.id, s.municipio, conteoPrivado(s.asistentes), s.visitada ? 'Sí' : 'No']) }}
+          >
+            <div className="vlist">
+              {menosAtendidas.map(s => (
+                <div className="vl-row" key={s.id}>
+                  <b className="num">Sección {s.id}</b>
+                  <span className="sub">{s.municipio}{s.visitada ? '' : ' · sin visitar'}</span>
+                  <b className="num">{conteoPrivado(s.asistentes)}</b>
+                </div>
+              ))}
+            </div>
+          </ChartPanel>
+        )}
       </div>
     </>
   )

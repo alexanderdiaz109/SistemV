@@ -7,6 +7,7 @@ import { useAsync } from '../services/useAsync'
 import { useSesion } from '../services/session'
 import { conteoPrivado } from '../services/format'
 import { Panel, Seg } from '../components/ui'
+import { vocabulario } from '../services/vocabulario'
 import type { MapaFeature, Partido, Seccion } from '../types'
 
 const TILES_URL = import.meta.env.VITE_TILES_URL ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
@@ -53,7 +54,9 @@ function AjustaVista({
 }
 
 export default function MapPage() {
-  const { viz, can } = useSesion()
+  const { viz, can, workspace } = useSesion()
+  const voc = vocabulario(workspace)
+  const politico = voc.politico
   const { data: secciones, recargar: recargarSecciones } = useAsync(() => api.listarSecciones(), [])
   const [modo, setModo] = useState<Modo>('asistencia')
   const capaApi = modo === 'asistencia' ? 'asistentes' : modo === 'historico' ? 'margen' : 'cobertura'
@@ -77,7 +80,9 @@ export default function MapPage() {
   const municipios = useMemo(() => [...new Set((secciones ?? []).map(s => s.municipio))].sort(), [secciones])
   const visibles = useMemo(() => (secciones ?? []).filter(s => municipio === 'todos' || s.municipio === municipio), [secciones, municipio])
   const maxAsist = Math.max(1, ...visibles.map(s => s.asistentes))
-  const prioritarias = useMemo(() => visibles.filter(s => !s.visitada).sort((a, b) => a.margen - b.margen).slice(0, 6), [visibles])
+  // Campaña: sin visita y con resultado cerrado. Gobierno: sin visita y con menos personas atendidas.
+  const prioritarias = useMemo(() => visibles.filter(s => !s.visitada)
+    .sort((a, b) => politico ? a.margen - b.margen : a.asistentes - b.asistentes || a.id - b.id).slice(0, 6), [visibles, politico])
   const sel = visibles.find(s => s.id === selId) ?? null
 
   const featuresPoligono = useMemo(
@@ -114,7 +119,7 @@ export default function MapPage() {
       <div className="page-head">
         <div>
           <h1>Mapa de secciones</h1>
-          <p>Cada polígono es una sección electoral. Los datos van agregados por sección y se ocultan conteos exactos menores a 5.</p>
+          <p>{politico ? 'Cada polígono es una sección electoral.' : 'Cada polígono es una sección.'} Los datos van agregados por sección y se ocultan conteos exactos menores a 5.</p>
         </div>
       </div>
 
@@ -149,7 +154,7 @@ export default function MapPage() {
                 onEachFeature={(feature, layer) => {
                   const f = feature as unknown as MapaFeature
                   const p = f.properties
-                  layer.bindTooltip(`Sección ${p.numero} · ${p.municipio} (${conteoPrivado(p.asistentes)} asist.)`, { sticky: true })
+                  layer.bindTooltip(`Sección ${p.numero} · ${p.municipio} (${conteoPrivado(p.asistentes)} ${voc.abrevAsist})`, { sticky: true })
                   layer.on('click', () => setSelId(p.numero))
                 }}
               />
@@ -161,7 +166,7 @@ export default function MapPage() {
                 <CircleMarker key={`${s.id}-${modo}-${viz.modo}-${s.id === selId}`} center={[s.lat, s.lng]} radius={st.radius}
                   pathOptions={{ color: s.id === selId ? viz.ink : st.color, fillColor: st.fillColor, fillOpacity: st.fillOpacity, weight: s.id === selId ? 3 : st.weight }}
                   eventHandlers={{ click: () => setSelId(s.id) }}>
-                  <Tooltip direction="top" offset={[0, -6]}>Sección {s.id} · {s.municipio} ({conteoPrivado(s.asistentes)} asist.)</Tooltip>
+                  <Tooltip direction="top" offset={[0, -6]}>Sección {s.id} · {s.municipio} ({conteoPrivado(s.asistentes)} {voc.abrevAsist})</Tooltip>
                 </CircleMarker>
               )
             })}
@@ -183,7 +188,9 @@ export default function MapPage() {
             )}
           >
             <div style={{ display: 'grid', gap: 14 }}>
-              <Seg<Modo> label="Capa del mapa" value={modo} onChange={setModo} options={[{ value: 'asistencia', label: 'Asistencia' }, { value: 'historico', label: 'Histórico' }, { value: 'cobertura', label: 'Cobertura' }]} />
+              <Seg<Modo> label="Capa del mapa" value={modo} onChange={setModo} options={politico
+                ? [{ value: 'asistencia', label: 'Asistencia' }, { value: 'historico', label: 'Histórico' }, { value: 'cobertura', label: 'Cobertura' }]
+                : [{ value: 'asistencia', label: 'Beneficiarios' }, { value: 'cobertura', label: 'Cobertura' }]} />
               <label className="field">Municipio
                 <select value={municipio} onChange={e => { setMunicipio(e.target.value); setSelId(null) }}>
                   <option value="todos">Todos</option>{municipios.map(m => <option key={m}>{m}</option>)}
@@ -192,10 +199,10 @@ export default function MapPage() {
               {modo === 'asistencia' && (
                 <div>
                   <div className="scale"><span>Pocos</span><span className="ramp" style={{ background: `linear-gradient(90deg, ${viz.accent}24, ${viz.accent}e0)` }} /><span>Muchos</span></div>
-                  <small>Asistentes registrados por sección (máximo {conteoPrivado(maxAsist)}).</small>
+                  <small>{voc.Asistentes} registrados por sección (máximo {conteoPrivado(maxAsist)}).</small>
                 </div>
               )}
-              {modo === 'historico' && (
+              {politico && modo === 'historico' && (
                 <div>
                   <div className="legend">{(['A', 'B', 'C'] as Partido[]).map(p => <span key={p}><i style={{ background: viz.partido[p] }} />Partido {p}</span>)}</div>
                   <small>Ganador de la elección anterior. Más intenso, mayor margen.</small>
@@ -204,7 +211,7 @@ export default function MapPage() {
               {modo === 'cobertura' && (
                 <div>
                   <div className="legend"><span><i style={{ background: viz.accent }} />Visitada</span><span><i style={{ boxShadow: `inset 0 0 0 2px ${viz.ink2}`, background: 'transparent' }} />Pendiente</span></div>
-                  <small>Secciones donde el candidato ya estuvo.</small>
+                  <small>{politico ? 'Secciones donde el candidato ya estuvo.' : 'Secciones que ya recibieron una visita o programa.'}</small>
                 </div>
               )}
             </div>
@@ -213,10 +220,12 @@ export default function MapPage() {
           {sel && (
             <Panel title={`Sección ${sel.id}`} sub={sel.municipio}>
               <div className="form-grid" style={{ gap: 10 }}>
-                <div><small>Asistentes</small><div className="display num" style={{ fontSize: '1.6rem', fontWeight: 650 }}>{conteoPrivado(sel.asistentes)}</div></div>
-                <div><small>Resultado anterior</small><div style={{ fontWeight: 600 }}><span style={{ color: 'var(--muted)' }}>●</span> Partido {sel.historico}, +{sel.margen} pts</div></div>
+                <div><small>{voc.Asistentes}</small><div className="display num" style={{ fontSize: '1.6rem', fontWeight: 650 }}>{conteoPrivado(sel.asistentes)}</div></div>
+                {politico && <div><small>Resultado anterior</small><div style={{ fontWeight: 600 }}><span style={{ color: 'var(--muted)' }}>●</span> Partido {sel.historico}, +{sel.margen} pts</div></div>}
               </div>
-              <p className="sub" style={{ marginTop: 10 }}>{sel.visitada ? 'El candidato ya visitó esta sección.' : 'Todavía sin visita del candidato.'}</p>
+              <p className="sub" style={{ marginTop: 10 }}>{politico
+                ? (sel.visitada ? 'El candidato ya visitó esta sección.' : 'Todavía sin visita del candidato.')
+                : (sel.visitada ? 'Esta sección ya recibió una visita o programa.' : 'Todavía sin visita ni programa.')}</p>
               {!sel.visitada && can('eventos:crear') && (
                 <button
                   type="button"
@@ -231,11 +240,11 @@ export default function MapPage() {
             </Panel>
           )}
 
-          <Panel title="Secciones a visitar primero" sub="Sin visita y con resultado anterior cerrado.">
+          <Panel title="Secciones a visitar primero" sub={politico ? 'Sin visita y con resultado anterior cerrado.' : 'Sin visita y con menos personas atendidas.'}>
             {prioritarias.length === 0 ? <p className="sub">Ya se visitaron todas las secciones de esta selección.</p> : prioritarias.map(s => (
               <button key={s.id} className={`sec-item ${s.id === selId ? 'on' : ''}`} onClick={() => setSelId(s.id)}>
-                <strong>Sección {s.id}</strong><span className="num sub">+{s.margen} pts</span>
-                <small>{s.municipio}</small><small>Partido {s.historico}</small>
+                <strong>Sección {s.id}</strong><span className="num sub">{politico ? `+${s.margen} pts` : `${conteoPrivado(s.asistentes)} ${voc.abrevAsist}`}</span>
+                <small>{s.municipio}</small>{politico && <small>Partido {s.historico}</small>}
               </button>
             ))}
           </Panel>

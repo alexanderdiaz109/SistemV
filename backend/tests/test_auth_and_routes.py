@@ -490,3 +490,45 @@ def test_sql_alerta_aforo_tiene_un_solo_parametro() -> None:
     texto = pq.query.decode()
     assert "format('%s ya alcanzó el %s%% de su aforo (%s de %s).'" in texto
     assert "$1" in texto and "$2" not in texto
+
+
+def test_gobierno_sin_afinidad_politica_ni_datos_electorales() -> None:
+    """En Gobierno no existe el permiso de etiquetar ni la capa de resultados electorales."""
+    state = {"calls": [], "workspaces": [], "asistencia_id": uuid4()}
+    app, settings = _make_app(state)
+
+    def token(ws: str) -> dict[str, str]:
+        tok = create_access_token(
+            usuario_id=str(uuid4()),
+            organizacion_id=str(uuid4()),
+            rol="admin",
+            workspace=ws,
+            nombre="Admin",
+            correo="admin@ejemplo.mx",
+            settings=settings,
+        )
+        return {"Authorization": f"Bearer {tok}"}
+
+    gob, cam = token("gobierno"), token("campana")
+    with TestClient(app) as client:
+        assert "etiquetar" not in client.get("/api/v1/yo", headers=gob).json()["permisos"]
+        assert "etiquetar" in client.get("/api/v1/yo", headers=cam).json()["permisos"]
+        r = client.put(f"/api/v1/personas/{uuid4()}/etiqueta", headers=gob, json={"etiqueta": "propio"})
+        assert r.status_code == 403
+        r = client.get("/api/v1/mapa/geojson?capa=margen", headers=gob)
+        assert r.status_code == 403 and "electorales" in str(r.json())
+
+
+def test_gobierno_oculta_afinidad_y_margen_en_respuestas() -> None:
+    from app.auth import SessionUser
+    from app.routers.mapa import _sin_electoral
+    from app.routers.personas import _sin_politica
+
+    gob = SessionUser("u", "o", "admin", "gobierno", "Admin", "a@b.mx")
+    cam = SessionUser("u", "o", "admin", "campana", "Admin", "a@b.mx")
+    persona = {"etiqueta": "propio", "partido_afin": "A", "afinidad": 9, "nombre": "X"}
+    assert _sin_politica(gob, persona) == {"etiqueta": "sin_etiqueta", "partido_afin": None, "afinidad": 0, "nombre": "X"}
+    assert _sin_politica(cam, persona) == persona
+    seccion = {"numero": 1, "historico": "A", "margen": 4.5}
+    assert _sin_electoral(gob, seccion) == {"numero": 1, "historico": None, "margen": None}
+    assert _sin_electoral(cam, seccion) == seccion

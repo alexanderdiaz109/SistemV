@@ -90,6 +90,11 @@ def create_refresh_token() -> str:
     return secrets.token_urlsafe(48)
 
 
+# Permisos que solo existen en Campaña. Gobierno atiende a toda la ciudadanía: clasificar a las personas
+# por preferencia política ahí no procede (y usar padrones de programas con fines electorales es delito).
+PERMISOS_SOLO_CAMPANA: frozenset[str] = frozenset({"etiquetar"})
+
+
 @dataclass(frozen=True)
 class SessionUser:
     usuario_id: str
@@ -100,11 +105,17 @@ class SessionUser:
     correo: str
 
     @property
+    def es_gobierno(self) -> bool:
+        return self.workspace == "gobierno"
+
+    @property
     def permisos(self) -> tuple[Permiso, ...]:
+        if self.es_gobierno:
+            return tuple(p for p in PERMISOS_POR_ROL[self.rol] if p not in PERMISOS_SOLO_CAMPANA)
         return PERMISOS_POR_ROL[self.rol]
 
     def has_permiso(self, permiso: Permiso) -> bool:
-        return permiso in PERMISOS_POR_ROL[self.rol]
+        return permiso in self.permisos
 
 
 def get_current_user(
